@@ -24,7 +24,7 @@
         font-size: 0;
         line-height: 0;
         display: inline-block;
-        width: round(up, 100vw, <%= imageSize %>px);
+        width: round(up, 100vw, <!= imageSize !>px);
       }
       img {
         border: 0;
@@ -78,15 +78,15 @@
     </style>
     <script>
       const CONFIG = {
-        GRID_SIZE: <%= gridSize %>,
-        ICON_SIZE: <%= iconSize %>,
-        BORDER_SIZE: <%= borderSize %>
+          GRID_SIZE: <%= gridSize %>,
+          ICON_SIZE: <%= iconSize %>,
+          BORDER_SIZE: <%= borderSize %>
       };
 
       function updatePopover(area) {
         if (!area) {
-          document.getElementById('domain-popover').hidePopover();
-          return;
+            document.getElementById('domain-popover').hidePopover();
+            return;
         }
         const popover = document.getElementById('domain-popover');
         const domain = area.dataset.domain;
@@ -97,6 +97,7 @@
         const map = area.parentNode;
         const img = map.previousElementSibling;
 
+        // Removing popovertarget attributes to handle closing manually and sync flags
         popover.innerHTML = `<span>${domain}</span><button aria-label="Close">&times;</button>`;
         popover.dataset.targetDomain = domain;
         popover.triggerArea = area; // Store reference to keep focus on it
@@ -112,7 +113,7 @@
           left: imgRect.left + left,
           top: imgRect.top + top,
           width: iconSize,
-          height: iconSize,
+          height: iconSize
         };
         iconRect.right = iconRect.left + iconRect.width;
         iconRect.bottom = iconRect.top + iconRect.height;
@@ -129,30 +130,30 @@
           {
             side: 'bottom',
             check: () => iconRect.bottom + gap + pH <= viewportHeight,
-            getPos: () => ({ left: iconRect.centerX - pW / 2, top: iconRect.bottom + gap }),
+            getPos: () => ({ left: iconRect.centerX - pW / 2, top: iconRect.bottom + gap })
           },
           // Top
           {
             side: 'top',
             check: () => iconRect.top - gap - pH >= 0,
-            getPos: () => ({ left: iconRect.centerX - pW / 2, top: iconRect.top - gap - pH }),
+            getPos: () => ({ left: iconRect.centerX - pW / 2, top: iconRect.top - gap - pH })
           },
           // Right
           {
             side: 'right',
             check: () => iconRect.right + gap + pW <= viewportWidth,
-            getPos: () => ({ left: iconRect.right + gap, top: iconRect.centerY - pH / 2 }),
+            getPos: () => ({ left: iconRect.right + gap, top: iconRect.centerY - pH / 2 })
           },
           // Left
           {
             side: 'left',
             check: () => iconRect.left - gap - pW >= 0,
-            getPos: () => ({ left: iconRect.left - gap - pW, top: iconRect.centerY - pH / 2 }),
-          },
+            getPos: () => ({ left: iconRect.left - gap - pW, top: iconRect.centerY - pH / 2 })
+          }
         ];
 
         // Find first fitting position, default to Bottom if none fit perfectly
-        let selected = positions.find((p) => p.check()) || positions[0];
+        let selected = positions.find(p => p.check()) || positions[0];
         let { left: finalLeft, top: finalTop } = selected.getPos();
 
         // Clamp to viewport edges to handle cross-axis overflow
@@ -168,11 +169,11 @@
 
       function loadMap(img, tileIndex, mapIndexOverride) {
         if (img.dataset.mapLoaded) return;
-        img.dataset.mapLoaded = 'true';
+        img.dataset.mapLoaded = "true";
 
         fetch(`tile_${mapIndexOverride ? mapIndexOverride : tileIndex}.json`)
-          .then((res) => res.json())
-          .then((domains) => {
+          .then(res => res.json())
+          .then(domains => {
             const mapName = `map_${tileIndex}`;
             const map = document.createElement('map');
             map.name = mapName;
@@ -196,69 +197,12 @@
               area.dataset.relTop = top;
               area.dataset.iconSize = CONFIG.ICON_SIZE;
 
-              area.addEventListener('focus', () => {
-                if (area.dataset.justDismissed) return;
-                updatePopover(area);
-              });
-
-              area.addEventListener('blur', () => {
-                // No-op for blur to support light dismiss
-              });
-
-              area.addEventListener('mouseenter', () => {
-                if (area.dataset.justDismissed) {
-                  delete area.dataset.justDismissed;
-                  return;
-                }
-
-                const active = document.activeElement;
-                const popover = document.getElementById('domain-popover');
-                const isOpen = popover.matches(':popover-open');
-
-                // If focused element has the popover locked, ignore hover
-                if (
-                  active &&
-                  active.tagName === 'AREA' &&
-                  isOpen &&
-                  popover.dataset.targetDomain === active.dataset.domain
-                ) {
-                  return;
-                }
-                updatePopover(area);
-              });
-
-              area.addEventListener('mouseleave', (e) => {
-                const popover = document.getElementById('domain-popover');
-
-                // If moving to the popover, don't hide
-                if (
-                  e.relatedTarget &&
-                  (e.relatedTarget === popover || popover.contains(e.relatedTarget))
-                ) {
-                  return;
-                }
-
-                const active = document.activeElement;
-                const isOpen = popover.matches(':popover-open');
-
-                // If focused element has the popover locked, don't hide
-                if (
-                  active &&
-                  active.tagName === 'AREA' &&
-                  isOpen &&
-                  popover.dataset.targetDomain === active.dataset.domain
-                ) {
-                  return;
-                }
-                popover.hidePopover();
-              });
-
               map.appendChild(area);
             });
 
             img.after(map);
           })
-          .catch((err) => {
+          .catch(err => {
             console.error('Failed to load map for tile ' + tileIndex, err);
             delete img.dataset.mapLoaded;
           });
@@ -267,52 +211,99 @@
       function setupPopover() {
         const popover = document.getElementById('domain-popover');
 
+        // --- Delegated Event Listeners ---
+
+        // Focus (using focusin which bubbles)
+        document.addEventListener('focusin', (e) => {
+            if (e.target.tagName === 'AREA') {
+                const area = e.target;
+                if (area.dataset.justDismissed) return;
+                updatePopover(area);
+            }
+        });
+
+        // MouseOver (replaces mouseenter)
+        document.addEventListener('mouseover', (e) => {
+            if (e.target.tagName === 'AREA') {
+                const area = e.target;
+                if (area.dataset.justDismissed) {
+                    delete area.dataset.justDismissed;
+                    return;
+                }
+
+                const active = document.activeElement;
+                const isOpen = popover.matches(':popover-open');
+
+                // If focused element has the popover locked, ignore hover
+                if (active && active.tagName === 'AREA' && isOpen && popover.dataset.targetDomain === active.dataset.domain) {
+                    return;
+                }
+                updatePopover(area);
+            }
+        });
+
+        // MouseOut (replaces mouseleave)
+        document.addEventListener('mouseout', (e) => {
+            if (e.target.tagName === 'AREA') {
+                // If moving to the popover, don't hide
+                if (e.relatedTarget && (e.relatedTarget === popover || popover.contains(e.relatedTarget))) {
+                    return;
+                }
+
+                const active = document.activeElement;
+                const isOpen = popover.matches(':popover-open');
+
+                // If focused element has the popover locked, don't hide
+                if (active && active.tagName === 'AREA' && isOpen && popover.dataset.targetDomain === active.dataset.domain) {
+                    return;
+                }
+                popover.hidePopover();
+            }
+        });
+
+        // --- Popover Interaction Listeners ---
+
         popover.addEventListener('mouseleave', (e) => {
-          // If moving back to an AREA, don't hide (let area's mouseenter handle it)
-          if (e.relatedTarget && e.relatedTarget.tagName === 'AREA') return;
+            // If moving back to an AREA, don't hide (let area's mouseenter handle it)
+            if (e.relatedTarget && e.relatedTarget.tagName === 'AREA') return;
 
-          // Check focus lock
-          const active = document.activeElement;
-          const isOpen = popover.matches(':popover-open');
-          if (
-            active &&
-            active.tagName === 'AREA' &&
-            isOpen &&
-            popover.dataset.targetDomain === active.dataset.domain
-          ) {
-            return;
-          }
+            // Check focus lock
+            const active = document.activeElement;
+            const isOpen = popover.matches(':popover-open');
+            if (active && active.tagName === 'AREA' && isOpen && popover.dataset.targetDomain === active.dataset.domain) {
+                return;
+            }
 
-          popover.hidePopover();
+            popover.hidePopover();
         });
 
         // Handle Escape key
         document.addEventListener('keydown', (e) => {
-          if (e.key === 'Escape') {
-            if (popover.matches(':popover-open')) {
-              const trigger = popover.triggerArea;
-              const active = document.activeElement;
-              if (trigger && active === trigger) {
-                trigger.dataset.justDismissed = 'true';
-              }
+            if (e.key === 'Escape') {
+                if (popover.matches(':popover-open')) {
+                    const trigger = popover.triggerArea;
+                    const active = document.activeElement;
+                    if (trigger && active === trigger) {
+                        trigger.dataset.justDismissed = 'true';
+                    }
+                }
             }
-          }
         });
 
         // Handle close button click specifically to set dismissal flag and preserve focus
         document.addEventListener('click', (e) => {
-          const btn = e.target.closest('#domain-popover button');
-          if (btn) {
-            e.preventDefault(); // Manual handling
-            const trigger = popover.triggerArea;
-            if (trigger) {
-              // Set a temporary flag to prevent immediate re-open
-              trigger.dataset.justDismissed = 'true';
-              // Preserve focus on the icon
-              trigger.focus();
+            const btn = e.target.closest('#domain-popover button');
+            if (btn) {
+                e.preventDefault(); // Manual handling
+                const trigger = popover.triggerArea;
+                if (trigger) {
+                    // Set a temporary flag to prevent immediate re-open
+                    trigger.dataset.justDismissed = 'true';
+                    // Preserve focus on the icon
+                    trigger.focus();
+                }
+                popover.hidePopover();
             }
-            popover.hidePopover();
-          }
         });
       }
     </script>

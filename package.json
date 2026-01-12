@@ -27,6 +27,7 @@
     "sharp-ico": "^0.1.5"
   },
   "devDependencies": {
-    "prettier": "^3.7.4"
+    "prettier": "^3.7.4",
+    "prettier-plugin-ejs": "^1.0.3"
   }
 }

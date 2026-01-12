@@ -153,7 +153,9 @@ async function downloadFavicons() {
   // 2. Identify targets
   // We process entries from the input list (which is ranked) within the specified range.
   const targets = inputEntries.slice(CONFIG.START_INDEX, CONFIG.END_INDEX);
-  console.log(`📊 Processing entries from ${CONFIG.START_INDEX} to ${CONFIG.END_INDEX} (${targets.length} total).`);
+  console.log(
+    `📊 Processing entries from ${CONFIG.START_INDEX} to ${CONFIG.END_INDEX} (${targets.length} total).`,
+  );
 
   const results = [];
   let processedCount = 0;
