@@ -4,3 +4,4 @@ favicons*.json
 dist/*
 !dist/index.html
 build
+*.ejs
