@@ -10,7 +10,7 @@
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <base target="_blank" />
-    <meta name="color-scheme" content="light dark" />
+    <meta name="color-scheme" content="light dark">
     <style>
       * {
         box-sizing: border-box;
@@ -21,18 +21,12 @@
         background-color: Field;
       }
       .tiles-wrapper {
-        font-size: 0;
-        line-height: 0;
-        display: inline-block;
-        width: round(up, 100vw, <%= imageSize %>px);
+          font-size: 0;
+          line-height: 0;
+          display: inline-block;
+          width: round(up, 100vw, <%= imageSize %>px);
       }
-      img {
-        border: 0;
-        display: inline-block;
-        margin: 0;
-        padding: 0;
-        vertical-align: top;
-      }
+      img { border: 0; display: inline-block; margin: 0; padding: 0; vertical-align: top; }
       #domain-popover {
         position: fixed;
         inset: unset;
@@ -40,16 +34,13 @@
         color: #fff;
         padding: 4px 8px;
         border-radius: 4px;
-        font-family:
-          system-ui,
-          -apple-system,
-          sans-serif;
+        font-family: system-ui, -apple-system, sans-serif;
         font-size: 12px;
         pointer-events: auto; /* Enable interaction for the close button */
         z-index: 1000;
         white-space: nowrap;
         margin: 0;
-        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.2);
+        box-shadow: 0 2px 4px rgba(0,0,0,0.2);
         border: 0;
         display: none;
         align-items: center;
@@ -75,6 +66,13 @@
         color: #fff;
         background: rgba(255, 255, 255, 0.1);
       }
+      .popover-icon {
+        width: 16px;
+        height: 16px;
+        display: inline-block;
+        border-radius: 2px;
+        background-color: rgba(255, 255, 255, 0.1);
+      }
     </style>
     <script>
       const CONFIG = {
@@ -93,12 +91,25 @@
         const left = parseFloat(area.dataset.relLeft);
         const top = parseFloat(area.dataset.relTop);
         const iconSize = parseFloat(area.dataset.iconSize);
+        const tileIndex = area.dataset.tileIndex;
+        const mapIndexOverride = area.dataset.mapIndexOverride;
+        
+        // Calculate sprite styles
+        const targetSize = 16;
+        const scale = targetSize / iconSize;
+        const cellSize = CONFIG.ICON_SIZE + CONFIG.BORDER_SIZE * 2;
+        const totalTileSize = CONFIG.GRID_SIZE * cellSize;
+        const bgSize = totalTileSize * scale;
+        const bgX = -(left * scale);
+        const bgY = -(top * scale);
+        const tileSuffix = mapIndexOverride || tileIndex;
+        const tileUrl = `tile_${tileSuffix}.avif`;
 
         const map = area.parentNode;
         const img = map.previousElementSibling;
 
         // Removing popovertarget attributes to handle closing manually and sync flags
-        popover.innerHTML = `<span>${domain}</span><button aria-label="Close">&times;</button>`;
+        popover.innerHTML = `<span class="popover-icon" style="background: url(${tileUrl}) ${bgX}px ${bgY}px / ${bgSize}px auto no-repeat;"></span><span>${domain}</span><button aria-label="Close">&times;</button>`;
         popover.dataset.targetDomain = domain;
         popover.triggerArea = area; // Store reference to keep focus on it
         popover.showPopover();
@@ -190,12 +201,16 @@
               area.shape = 'rect';
               area.coords = `${left},${top},${left + CONFIG.ICON_SIZE},${top + CONFIG.ICON_SIZE}`;
               area.href = 'https://' + domain;
-
+              
               // Store data for the global update function
               area.dataset.domain = domain;
               area.dataset.relLeft = left;
               area.dataset.relTop = top;
               area.dataset.iconSize = CONFIG.ICON_SIZE;
+              area.dataset.tileIndex = tileIndex;
+              if (mapIndexOverride) {
+                  area.dataset.mapIndexOverride = mapIndexOverride;
+              }
 
               map.appendChild(area);
             });
@@ -210,9 +225,9 @@
 
       function setupPopover() {
         const popover = document.getElementById('domain-popover');
-
+        
         // --- Delegated Event Listeners ---
-
+        
         // Focus (using focusin which bubbles)
         document.addEventListener('focusin', (e) => {
             if (e.target.tagName === 'AREA') {
@@ -233,7 +248,7 @@
 
                 const active = document.activeElement;
                 const isOpen = popover.matches(':popover-open');
-
+                
                 // If focused element has the popover locked, ignore hover
                 if (active && active.tagName === 'AREA' && isOpen && popover.dataset.targetDomain === active.dataset.domain) {
                     return;
@@ -273,7 +288,7 @@
             if (active && active.tagName === 'AREA' && isOpen && popover.dataset.targetDomain === active.dataset.domain) {
                 return;
             }
-
+            
             popover.hidePopover();
         });
 
@@ -307,8 +322,8 @@
         });
       }
     </script>
-  </head>
-  <body>
+</head>
+<body>
     <div id="domain-popover" popover="auto"></div>
     <script>
       setupPopover();
