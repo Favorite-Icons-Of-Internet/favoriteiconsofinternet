@@ -45,13 +45,14 @@ function scoreLink(rel: string[], sizes: string | null, type: string | null, hre
  */
 export async function discoverIcons(
   origin: string,
-): Promise<{ candidates: string[]; pageStatus: number; page?: PageInfo }> {
+): Promise<{ candidates: string[]; pageStatus: number; page?: PageInfo; adult: boolean }> {
   const candidates: string[] = [];
   const add = (url: string) => {
     if (!candidates.includes(url)) candidates.push(url);
   };
   let pageStatus = 0;
   let page: PageInfo | undefined;
+  let adult = false;
   try {
     const response = await fetch(origin + '/', {
       headers: {
@@ -113,6 +114,9 @@ export async function discoverIcons(
             ).toLowerCase();
             const content = element.getAttribute('content')!.trim();
             if (!content) return;
+            // The labels sites use to mark themselves for parental filters.
+            if (name === 'rating' && /^(adult|mature|rta-5042-1996-1400-1577-rta)$/i.test(content))
+              adult = true;
             if (name === 'og:image' || name === 'og:image:url' || name === 'og:image:secure_url')
               previews.og ??= content;
             else if (name === 'twitter:image' || name === 'twitter:image:src')
@@ -158,5 +162,5 @@ export async function discoverIcons(
     // Home page unreachable: /favicon.ico may still answer.
   }
   add(origin + '/favicon.ico');
-  return { candidates, pageStatus, page };
+  return { candidates, pageStatus, page, adult };
 }

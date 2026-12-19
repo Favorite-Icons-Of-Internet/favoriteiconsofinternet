@@ -33,4 +33,15 @@ export const USER_AGENT =
   'Mozilla/5.0 (compatible; FavoriteIconsOfInternet/2.0; +https://favoriteiconsofinternet.com/)';
 
 /** Domains matching any of these are left out of the map. */
+/**
+ * Cloudflare's family resolver (1.1.1.3) over HTTPS. It answers 0.0.0.0 for adult (and
+ * malware) domains; those are not crawled.
+ */
+export const FAMILY_DNS_URL = 'https://family.cloudflare-dns.com/dns-query';
+/** How an adult site was recognised; stored as the site's `error` and shown in the stats. */
+export const FILTER_REASONS = {
+  dns: "refused by Cloudflare's family DNS filter",
+  rating: 'labelled adult by its own page',
+} as const;
+
 export const EXCLUDE_PATTERNS = [/\.weebly\.com$/];

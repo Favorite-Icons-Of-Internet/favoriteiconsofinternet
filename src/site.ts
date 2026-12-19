@@ -131,7 +131,7 @@ function runSummary(run: RunInfo | null): string {
   return `<div class="cards">
 ${field('state', 'State')}${field('limit', 'Sites requested')}${field('processed', 'Sites crawled')}
 ${field('updated', 'New or changed icons')}${field('unchanged', 'Unchanged')}${field('failed', 'Failed')}
-${field('skipped', 'Skipped')}${field('tiles_ready', 'Tiles rendered')}
+${field('skipped', 'Skipped')}${field('filtered', 'Adult sites left out')}${field('tiles_ready', 'Tiles rendered')}
 </div>
 <p><progress data-field="progress" max="${run.total ?? run.limit}" value="${run.processed}"></progress></p>
 <p class="note" data-field="note">${esc(run.note ?? '')}</p>`;
@@ -163,7 +163,7 @@ function runsTable(runs: RunRecord[], selected: number | undefined): string {
       (run) => `<tr${run.id === selected ? ' aria-current="true"' : ''}>
 <th scope="row"><a href="/stats?run=${run.id}">#${run.id}</a></th>
 <td>${date(run.started_at)}</td><td>${esc(run.state)}</td><td>${duration(run)}</td>
-${cell(run.limit)}${cell(run.processed)}${cell(run.updated)}${cell(run.unchanged)}${cell(run.failed)}${cell(run.skipped)}
+${cell(run.limit)}${cell(run.processed)}${cell(run.updated)}${cell(run.unchanged)}${cell(run.failed)}${cell(run.skipped)}${cell(run.filtered)}
 ${cell(run.stats?.icons)}${cell(run.stats?.unique_icons)}${cell(run.tiles_total)}
 </tr>`,
     )
@@ -171,7 +171,7 @@ ${cell(run.stats?.icons)}${cell(run.stats?.unique_icons)}${cell(run.tiles_total)
   return `<div class="scroll"><table class="runs">
 <thead><tr><th scope="col">Crawl</th><th scope="col">Started</th><th scope="col">State</th><th scope="col">Took</th>
 <th scope="col">Requested</th><th scope="col">Crawled</th><th scope="col">New or changed</th><th scope="col">Unchanged</th>
-<th scope="col">Failed</th><th scope="col">Skipped</th><th scope="col">Icons on map</th><th scope="col">Distinct icons</th>
+<th scope="col">Failed</th><th scope="col">Skipped</th><th scope="col">Adult, left out</th><th scope="col">Icons on map</th><th scope="col">Distinct icons</th>
 <th scope="col">Tiles</th></tr></thead>
 <tbody>
 ${rows}
@@ -198,6 +198,14 @@ ${table(
   'Most common failures',
   stats.top_errors.map(({ error, count }): [string, number] => [error, count]),
 )}
+${
+  stats.filtered?.length
+    ? table(
+        'Adult sites left off the map',
+        stats.filtered.map(({ reason, count }): [string, number] => [reason, count]),
+      )
+    : ''
+}
 </div>`;
 }
 
