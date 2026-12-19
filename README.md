@@ -109,7 +109,8 @@ The site is public; only `/admin` needs a login. StartupAPI (`startup-api/src/in
 passes everything else straight through, and for `/admin` requires a signed-in user
 (Bluesky / AT Protocol login). The app then admits only the users listed in `ADMIN_IDS`
 and answers 403 to anyone else. It believes the user id only on requests that carry the
-shared `ORIGIN_SECRET`, so `/admin` cannot be used by reaching the app Worker directly.
+shared `ORIGIN_SECRET`. The app Worker has no public address of its own (`workers_dev` is
+off), so the only way to it is through StartupAPI.
 
 To become an admin: open `/admin`, sign in, read your
 id at `/users/api/me`, put it in `ADMIN_IDS` in both `wrangler.jsonc` and

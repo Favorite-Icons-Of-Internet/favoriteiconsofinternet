@@ -3,6 +3,10 @@
   "name": "favoriteiconsofinternet",
   "main": "src/index.ts",
   "compatibility_date": "2026-08-01",
+  // No public address: the StartupAPI Worker (startup-api/) owns the site's name and reaches
+  // this one through a service binding.
+  "workers_dev": false,
+  "preview_urls": false,
   "preview_urls": true,
   // Static files (web components, CSS, site icon) are served for free, before the Worker runs.
   "assets": { "directory": "./public" },
