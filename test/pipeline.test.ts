@@ -159,6 +159,17 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
     filtered: 2,
     unchecked: 1,
   });
+  // Each phase's start is kept, in order, from the crawl's start to its end.
+  const timed = snapshot.run!;
+  const marks = [
+    timed.started_at,
+    timed.crawl_started_at,
+    timed.build_started_at,
+    timed.layout_done_at,
+    timed.finished_at,
+  ];
+  expect(marks.every((mark) => typeof mark === 'number')).toBe(true);
+  expect([...marks].sort()).toEqual(marks);
   // Every site is looked up once; the one whose lookup is refused is tried a second time.
   expect(lookups).toHaveLength(235);
   expect(lookups.filter((name) => name === 'noicon.test')).toHaveLength(2);

@@ -112,6 +112,11 @@ export interface RunInfo {
   limit: number;
   started_at: number;
   finished_at: number | null;
+  /** When each later phase began; null until it has, and on crawls from before these were kept. */
+  crawl_started_at: number | null;
+  build_started_at: number | null;
+  /** When the map's layout was settled and only tiles were left to draw. */
+  layout_done_at: number | null;
   total: number | null;
   processed: number;
   updated: number;
