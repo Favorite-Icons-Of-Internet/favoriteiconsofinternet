@@ -210,7 +210,7 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
     worker.fetch(new Request(`https://example.test${path}`) as any, testEnv, {
       waitUntil() {},
     } as any);
-  const home = await (await get('/')).text();
+  const home = await (await get('/new')).text();
   expect(home).toContain(`/tiles/${third.tiles[1].sig}.avif`);
   expect(home.match(/<img /g)).toHaveLength(3);
   expect(home).toContain('style="grid-area:2/2"'); // tile 0 at the centre of a 3×3 grid

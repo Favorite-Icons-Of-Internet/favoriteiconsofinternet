@@ -12,6 +12,13 @@ import { spiral, spiralRadius } from './spiral';
 import { iconPng } from './tiles';
 import type { Env, MapInfo, RunInfo, Snapshot, TileRef } from './types';
 
+/**
+ * Where the new map lives while the original static page (public/index.html and its
+ * tile_*.avif files) still serves "/". To switch over, delete those files and set this
+ * to "/": the Worker already answers both paths.
+ */
+const MAP_PATH = '/new';
+
 const HTML = { 'content-type': 'text/html; charset=utf-8' };
 /** Pages change once a month; a short edge cache keeps almost all traffic off the Durable Object. */
 const PAGE_CACHE = 'public, max-age=60, s-maxage=300';
@@ -38,7 +45,7 @@ function layout(env: Env, title: string, head: string, body: string): string {
 <title>${esc(title)}</title>
 <meta name="description" content="A map of the favorite icons of the most visited sites on the internet.">
 <meta property="og:title" content="Favorite Icons of Internet">
-<meta property="og:url" content="https://${esc(host)}/">
+<meta property="og:url" content="https://${esc(host)}${MAP_PATH}">
 <meta property="og:description" content="Favorite icons map of internet">
 <meta property="og:type" content="website">
 <meta property="og:image" content="https://${esc(host)}/og_image.jpg">
@@ -157,7 +164,7 @@ ${table(
       : '<p>Nothing has been published yet.</p>';
   const body = `<main class="page">
 <h1>Crawl statistics</h1>
-<p><a href="/">Back to the map</a></p>
+<p><a href="${MAP_PATH}">Back to the map</a></p>
 <h2>Latest run</h2>
 <crawl-progress>${runSummary(snapshot.run)}</crawl-progress>
 <h2>Published map</h2>
@@ -231,6 +238,7 @@ export async function handleRequest(
 
   switch (url.pathname) {
     case '/':
+    case '/new':
       return cached(here, ctx, async () => {
         const map = await catalog.getMap();
         const headers = new Headers({ ...HTML, 'cache-control': PAGE_CACHE });
