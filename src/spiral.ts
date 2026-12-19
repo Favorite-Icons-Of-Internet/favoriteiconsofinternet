@@ -26,3 +26,26 @@ export function spiral(n: number): [x: number, y: number] {
 export function spiralRadius(count: number): number {
   return count <= 1 ? 0 : Math.ceil((Math.sqrt(count) - 1) / 2);
 }
+
+/**
+ * The rectangle that `count` tiles occupy, in spiral coordinates. The outermost ring is
+ * usually part-filled, so this is smaller than the full square and the map has no rows or
+ * columns of nothing along its edges.
+ */
+export function spiralBounds(count: number): {
+  left: number;
+  top: number;
+  cols: number;
+  rows: number;
+} {
+  const inner = spiralRadius(count) - 1; // the last ring that is certainly complete
+  let [minX, maxX, minY, maxY] = inner < 0 ? [0, 0, 0, 0] : [-inner, inner, -inner, inner];
+  for (let n = inner < 0 ? 0 : (inner * 2 + 1) ** 2; n < count; n++) {
+    const [x, y] = spiral(n);
+    minX = Math.min(minX, x);
+    maxX = Math.max(maxX, x);
+    minY = Math.min(minY, y);
+    maxY = Math.max(maxY, y);
+  }
+  return { left: 0 - minX, top: 0 - minY, cols: maxX - minX + 1, rows: maxY - minY + 1 };
+}

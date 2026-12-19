@@ -29,8 +29,9 @@ body:has(icon-map) {
 
 icon-map {
   display: grid;
-  grid-template-columns: repeat(var(--side), var(--tile));
-  grid-template-rows: repeat(var(--side), var(--tile));
+  /* --side: pages published before the grid was trimmed to the tiles in use */
+  grid-template-columns: repeat(var(--cols, var(--side)), var(--tile));
+  grid-template-rows: repeat(var(--rows, var(--side)), var(--tile));
   position: relative;
   font-size: 0;
   line-height: 0;
