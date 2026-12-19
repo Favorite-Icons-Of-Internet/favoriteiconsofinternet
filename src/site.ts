@@ -330,7 +330,7 @@ ${LIMITS.map((limit) => `<option value="${limit}"${limit === preferred ? ' selec
   return layout(
     env,
     'Admin · Favorite Icons of Internet',
-    '<script type="module" src="/crawl-progress.js?v=${ASSETS_VERSION}"></script>',
+    `<script type="module" src="/crawl-progress.js?v=${ASSETS_VERSION}"></script>`,
     body,
   );
 }
@@ -352,7 +352,7 @@ ${runDetails(selected)}
   return layout(
     env,
     'Crawl statistics · Favorite Icons of Internet',
-    '<script type="module" src="/crawl-progress.js?v=${ASSETS_VERSION}"></script>',
+    `<script type="module" src="/crawl-progress.js?v=${ASSETS_VERSION}"></script>`,
     body,
   );
 }
