@@ -3,11 +3,12 @@ import { crawlBatch } from './crawl';
 import { ingest } from './ingest';
 import { handleRequest, publishPage } from './site';
 import { renderOgImage, renderTile } from './tiles';
+import { Timing } from './timing';
 import type { Env, WorkMessage } from './types';
 
 export { Catalog } from './catalog';
 
-async function handleMessage(env: Env, message: WorkMessage): Promise<void> {
+async function handleMessage(env: Env, message: WorkMessage, timing: Timing): Promise<void> {
   const catalog = env.CATALOG.getByName('catalog');
   switch (message.type) {
     case 'ingest': {
@@ -16,11 +17,11 @@ async function handleMessage(env: Env, message: WorkMessage): Promise<void> {
       break;
     }
     case 'crawl':
-      await crawlBatch(env, message.run, message.targets);
+      await crawlBatch(env, message.run, message.targets, timing);
       break;
     case 'tile':
-      await renderTile(env, message.sig, message.entries);
-      await catalog.tileDone(message.run, message.idx);
+      await renderTile(env, message.sig, message.entries, timing);
+      await timing.step('done', () => catalog.tileDone(message.run, message.idx));
       break;
     case 'og': {
       const count = Math.floor(OG_WIDTH / CELL_SIZE) * Math.floor(OG_HEIGHT / CELL_SIZE);
@@ -83,7 +84,25 @@ export default {
     for (const message of batch.messages) {
       try {
         if (lost) await handleLost(env, message.body);
-        else await handleMessage(env, message.body);
+        else {
+          // One line per job saying where its time went: `queued_ms` is how long the
+          // message sat in the queue before this delivery, the rest is waiting inside it.
+          const queued = Date.now() - message.timestamp.getTime();
+          const timing = new Timing();
+          await handleMessage(env, message.body, timing);
+          const body = message.body;
+          console.log(
+            JSON.stringify({
+              event: 'job',
+              type: body.type,
+              run: 'run' in body ? body.run : undefined,
+              size: body.type === 'crawl' ? body.targets.length : undefined,
+              attempt: message.attempts,
+              queued_ms: queued,
+              ...timing.report(),
+            }),
+          );
+        }
         message.ack();
       } catch (error) {
         console.error(

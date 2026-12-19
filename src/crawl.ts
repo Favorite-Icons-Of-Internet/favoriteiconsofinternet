@@ -14,6 +14,7 @@ import { mapConcurrent } from './concurrent';
 import { discoverIcons } from './discover';
 import { sha256Hex } from './hash';
 import { similar, toThumbnail } from './image';
+import { Timing } from './timing';
 import type { CrawlResult, Env, PrevState, Target } from './types';
 
 async function readCapped(response: Response, max: number): Promise<Uint8Array> {
@@ -103,18 +104,24 @@ export async function crawlOrigin(
   env: Env,
   target: Target,
   prev: PrevState | undefined,
+  timing?: Timing,
 ): Promise<CrawlResult> {
+  const time = <T>(name: string, work: () => Promise<T>) =>
+    timing ? timing.step(name, work) : work();
   // Adult sites are not crawled at all.
-  const { refused, family } = await familyVerdict(target, prev);
+  const { refused, family } = await time('filter', () => familyVerdict(target, prev));
   if (refused) return { ...target, status: 'filtered', error: FILTER_REASONS.dns, family };
   if (prev && prev.fail_count >= MAX_FAILURES && prev.checked_at) {
     if (Date.now() / 1000 - prev.checked_at < FAILURE_RETRY_SECONDS)
       return { ...target, status: 'skipped', family };
   }
-  const { candidates, pageStatus, page, adult } = await discoverIcons(target.origin);
+  const { candidates, pageStatus, page, adult } = await time('page', () =>
+    discoverIcons(target.origin),
+  );
   // A site that labels itself adult: its icon is not fetched.
   if (adult) return { ...target, status: 'filtered', error: FILTER_REASONS.rating, family };
-  return { ...(await fetchIcon(env, target, prev, candidates, pageStatus)), page, family };
+  const result = await time('icon', () => fetchIcon(env, target, prev, candidates, pageStatus));
+  return { ...result, page, family };
 }
 
 async function fetchIcon(
@@ -218,16 +225,27 @@ async function fetchIcon(
 }
 
 /** Crawls one queue message's worth of sites and hands the results to the catalog. */
-export async function crawlBatch(env: Env, run: number, targets: Target[]): Promise<void> {
+export async function crawlBatch(
+  env: Env,
+  run: number,
+  targets: Target[],
+  timing = new Timing(),
+): Promise<void> {
   const catalog = env.CATALOG.getByName('catalog');
-  const states = await catalog.getStates(targets.map((target) => target.domain));
+  const states = await timing.step('states', () =>
+    catalog.getStates(targets.map((target) => target.domain)),
+  );
   const byDomain = new Map(states.map((state) => [state.domain, state]));
-  const results = await mapConcurrent(targets, FETCH_CONCURRENCY, async (target) => {
-    try {
-      return await crawlOrigin(env, target, byDomain.get(target.domain));
-    } catch (error) {
-      return { ...target, status: 'failed' as const, error: describe(error) };
-    }
-  });
-  await catalog.saveResults(run, results);
+  const results = await timing.step('sites', () =>
+    mapConcurrent(targets, FETCH_CONCURRENCY, async (target) => {
+      try {
+        return await timing.step('site', () =>
+          crawlOrigin(env, target, byDomain.get(target.domain), timing),
+        );
+      } catch (error) {
+        return { ...target, status: 'failed' as const, error: describe(error) };
+      }
+    }),
+  );
+  await timing.step('save', () => catalog.saveResults(run, results));
 }
