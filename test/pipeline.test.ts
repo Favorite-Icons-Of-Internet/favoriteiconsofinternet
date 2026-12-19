@@ -246,7 +246,22 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
     worker.fetch(new Request(`https://example.test${path}`) as any, testEnv, {
       waitUntil() {},
     } as any);
-  const home = await (await get('/new')).text();
+  const page = await get('/new');
+  expect(page.headers.get('cache-control')).toContain('stale-while-revalidate');
+  const etag = page.headers.get('etag')!;
+  expect(etag).toMatch(/^W\//);
+  const recheck = (tag: string) =>
+    worker.fetch(
+      new Request('https://example.test/new', { headers: { 'if-none-match': tag } }) as any,
+      testEnv,
+      { waitUntil() {} } as any,
+    );
+  const unchanged = await recheck(etag.replace(/^W\//, '')); // browsers may send either form
+  expect(unchanged.status).toBe(304);
+  expect(await unchanged.text()).toBe('');
+  expect(unchanged.headers.get('cache-control')).toBe(page.headers.get('cache-control'));
+  expect((await recheck('"something-else"')).status).toBe(200);
+  const home = await page.text();
   expect(home).toContain(`/tiles/${third.tiles[1].sig}.avif`);
   expect(home.match(/<img /g)).toHaveLength(3);
   expect(home).toContain('style="grid-area:2/2"'); // tile 0 at the centre of a 3×3 grid

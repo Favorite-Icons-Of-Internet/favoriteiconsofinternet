@@ -19,8 +19,15 @@ import type { Env, MapInfo, RunInfo, RunRecord, Snapshot, TileRef } from './type
 const MAP_PATH = '/new';
 
 const HTML = { 'content-type': 'text/html; charset=utf-8' };
-/** Pages change once a month; a short edge cache keeps almost all traffic off the Durable Object. */
-const PAGE_CACHE = 'public, max-age=60, s-maxage=300';
+/**
+ * Pages change once a month; a short edge cache keeps almost all traffic off the Durable
+ * Object. A browser may show its copy for a day past the first minute while it fetches a
+ * new one in the background, so a repeat visit never waits on the network.
+ */
+const PAGE_CACHE = 'public, max-age=60, s-maxage=300, stale-while-revalidate=86400';
+/** Crawl figures move while a crawl runs, so a browser may reuse an old copy only briefly. */
+const STATUS_CACHE = 'public, max-age=30, stale-while-revalidate=600';
+const IMAGE_CACHE = 'public, max-age=86400, stale-while-revalidate=604800';
 /** Carries a response's own cache-control through the edge cache; see cached(). */
 const OWN_CACHE_CONTROL = 'x-own-cache-control';
 
@@ -329,12 +336,14 @@ async function purgeEdge(env: Env, paths: string[]): Promise<boolean> {
   }
 }
 
-async function serveObject(env: Env, key: string): Promise<Response> {
+async function serveObject(env: Env, key: string, cacheControl?: string): Promise<Response> {
   const object = await env.BUCKET.get(key);
   if (!object) return new Response('Not found', { status: 404 });
   const headers = new Headers();
   object.writeHttpMetadata(headers);
-  headers.set('etag', object.httpEtag);
+  if (cacheControl) headers.set('cache-control', cacheControl);
+  // A weak tag: Cloudflare drops a strong one whenever it compresses or rewrites the body.
+  headers.set('etag', `W/${object.httpEtag}`);
   if (object.customMetadata?.link) headers.set('link', object.customMetadata.link);
   return new Response(object.body, { headers });
 }
@@ -438,6 +447,28 @@ export async function handleRequest(
   env: Env,
   ctx: ExecutionContext,
 ): Promise<Response> {
+  return notModified(request, await route(request, env, ctx));
+}
+
+/** Answers with an empty 304 when the browser already holds this version of the response. */
+function notModified(request: Request, response: Response): Response {
+  const etag = response.headers.get('etag');
+  const held = request.headers.get('if-none-match');
+  if (response.status !== 200 || !etag || !held) return response;
+  const bare = (tag: string) => tag.trim().replace(/^W\//, '');
+  if (held.trim() !== '*' && !held.split(',').some((tag) => bare(tag) === bare(etag))) {
+    return response;
+  }
+  const headers = new Headers();
+  for (const name of ['etag', 'cache-control', 'link', 'vary']) {
+    const value = response.headers.get(name);
+    if (value) headers.set(name, value);
+  }
+  void response.body?.cancel();
+  return new Response(null, { status: 304, headers });
+}
+
+async function route(request: Request, env: Env, ctx: ExecutionContext): Promise<Response> {
   const url = new URL(request.url);
   const here = url.origin + url.pathname;
   const catalog = env.CATALOG.getByName('catalog');
@@ -454,31 +485,31 @@ export async function handleRequest(
     case '/new':
       // A finished file from R2; before the first crawl is published, a placeholder.
       return cached(here, ctx, async () => {
-        const page = await serveObject(env, 'site/index.html');
+        const page = await serveObject(env, 'site/index.html', PAGE_CACHE);
         if (page.ok) return page;
         const empty: MapInfo = { run: null, finished_at: null, icons: 0, tiles: [] };
         return new Response(mapPage(env, empty), {
-          headers: { ...HTML, 'cache-control': 'public, max-age=60' },
+          headers: { ...HTML, 'cache-control': PAGE_CACHE },
         });
       });
     case '/map.json':
-      return cached(here, ctx, () => serveObject(env, 'site/map.json'));
+      return cached(here, ctx, () => serveObject(env, 'site/map.json', PAGE_CACHE));
     case '/stats': {
       const [snapshot, runs] = await Promise.all([catalog.snapshot(), catalog.listRuns()]);
       return new Response(statsPage(env, snapshot, runs, url), {
-        headers: { ...HTML, 'cache-control': 'public, max-age=30' },
+        headers: { ...HTML, 'cache-control': STATUS_CACHE },
       });
     }
     case '/api/runs':
       return Response.json(await catalog.listRuns(), {
-        headers: { 'cache-control': 'public, max-age=30' },
+        headers: { 'cache-control': STATUS_CACHE },
       });
     case '/api/status':
       return Response.json(await catalog.snapshot(), {
-        headers: { 'cache-control': 'public, max-age=30' },
+        headers: { 'cache-control': STATUS_CACHE },
       });
     case '/og_image.jpg':
-      return cached(here, ctx, () => serveObject(env, 'og/image.jpg'));
+      return cached(here, ctx, () => serveObject(env, 'og/image.jpg', IMAGE_CACHE));
   }
   if (url.pathname === '/api/search') {
     const query = (url.searchParams.get('q') ?? '').trim().toLowerCase().slice(0, 100);
