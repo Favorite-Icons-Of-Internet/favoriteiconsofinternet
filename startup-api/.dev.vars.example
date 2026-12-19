@@ -1,0 +1,7 @@
+# Copy to `.dev.vars` (gitignored) for local `wrangler dev`.
+
+# Signs session cookies. Use a long random string; keep it secret.
+SESSION_SECRET=""
+
+# Sent to the app with every request; must equal ORIGIN_SECRET in ../.dev.vars
+ORIGIN_SECRET=""

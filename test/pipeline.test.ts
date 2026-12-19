@@ -254,28 +254,41 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   expect(statsHtml).toContain('Crawl #1 in detail');
   expect(statsHtml).toContain('<a href="/stats?run=4">#4</a>');
 
-  // Starting a crawl from the form on the stats page.
-  const withToken = { ...testEnv, ADMIN_TOKEN: 'secret' } as Env;
-  const submit = (token: string) =>
-    worker.fetch(
-      new Request('https://example.test/admin/run', {
-        method: 'POST',
-        headers: { 'content-type': 'application/x-www-form-urlencoded' },
-        body: new URLSearchParams({ token, limit: '5000' }),
-      }) as any,
-      withToken,
-      { waitUntil() {} } as any,
-    );
-  expect((await submit('wrong')).headers.get('location')).toBe(
-    'https://example.test/stats?error=forbidden',
-  );
-  expect((await catalog.snapshot()).run?.id).toBe(4);
-  expect((await submit('secret')).headers.get('location')).toBe('https://example.test/stats');
-  expect((await catalog.snapshot()).run).toMatchObject({ id: 5, state: 'ingesting', limit: 5000 });
-  expect((await submit('secret')).headers.get('location')).toBe(
-    'https://example.test/stats?error=busy',
-  );
+  // The admin page: only for a system admin, as vouched for by StartupAPI in front.
+  const admins = { ...testEnv, ORIGIN_SECRET: 'shared', ADMIN_IDS: 'someone, the-admin' } as Env;
+  const asUser = (user: string, secret = 'shared') => ({
+    'x-startupapi-origin-secret': secret,
+    'x-startupapi-user-id': user,
+  });
+  const admin = (path: string, headers: Record<string, string>, init: RequestInit = {}) =>
+    worker.fetch(new Request(`https://example.test${path}`, { ...init, headers }) as any, admins, {
+      waitUntil() {},
+    } as any);
+  expect((await admin('/admin', {})).status).toBe(403); // reached without StartupAPI
+  expect((await admin('/admin', asUser('a-visitor'))).status).toBe(403); // signed in, not an admin
+  expect((await admin('/admin', asUser('the-admin', 'guess'))).status).toBe(403); // forged headers
+  const adminHtml = await admin('/admin', asUser('the-admin'));
+  expect(adminHtml.status).toBe(200);
+  expect(await adminHtml.text()).toContain('action="/admin/run"');
+  // Without the shared secret configured, nobody is an admin.
+  const open = new Request('https://example.test/admin', { headers: asUser('the-admin') });
+  expect((await worker.fetch(open as any, testEnv, { waitUntil() {} } as any)).status).toBe(403);
 
-  const start = new Request('https://example.test/admin/run', { method: 'POST' });
-  expect((await worker.fetch(start as any, testEnv, { waitUntil() {} } as any)).status).toBe(403); // no token configured
+  const submit = (headers: Record<string, string>, origin = 'https://example.test') =>
+    admin(
+      '/admin/run',
+      { ...headers, origin, 'content-type': 'application/x-www-form-urlencoded' },
+      { method: 'POST', body: new URLSearchParams({ limit: '5000' }) },
+    );
+  expect((await submit(asUser('a-visitor'))).status).toBe(403);
+  expect((await submit(asUser('the-admin'), 'https://elsewhere.test')).status).toBe(403);
+  expect((await catalog.snapshot()).run?.id).toBe(4);
+  expect((await submit(asUser('the-admin'))).headers.get('location')).toBe(
+    'https://example.test/admin?done=started',
+  );
+  expect((await catalog.snapshot()).run).toMatchObject({ id: 5, state: 'ingesting', limit: 5000 });
+  expect((await submit(asUser('the-admin'))).headers.get('location')).toBe(
+    'https://example.test/admin?done=busy',
+  );
+  expect(statsHtml).not.toContain('<form');
 });

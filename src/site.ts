@@ -199,22 +199,43 @@ ${table(
 </div>`;
 }
 
-function startForm(env: Env, message: string | null): string {
-  if (!env.ADMIN_TOKEN) {
-    return '<p>Set the <code>ADMIN_TOKEN</code> secret to be able to start a crawl from this page.</p>';
-  }
+const ADMIN_MESSAGES: Record<string, string> = {
+  started: 'The crawl has started; follow it on the statistics page.',
+  limit: 'Choose how many sites to crawl.',
+  busy: 'A crawl is already in progress; it was left running.',
+  page: 'The map page is being rewritten from the published crawl.',
+};
+
+/** The admin page: reached only by a system admin signed in through StartupAPI. */
+function adminPage(env: Env, snapshot: Snapshot, url: URL): string {
   const preferred = Number(env.CRAWL_LIMIT);
-  return `${message ? `<p class="note" role="alert">${esc(message)}</p>` : ''}
+  const message = ADMIN_MESSAGES[url.searchParams.get('done') ?? ''];
+  const body = `<main class="page">
+<h1>Admin</h1>
+<p><a href="/stats">Crawl statistics</a> · <a href="${MAP_PATH}">The map</a> · <a href="/users/admin/">Users</a></p>
+${message ? `<p class="note" role="status">${esc(message)}</p>` : ''}
+<h2>Latest crawl</h2>
+<crawl-progress>${runSummary(snapshot.run)}</crawl-progress>
+<h2>Start a crawl</h2>
+<p>A crawl also starts by itself on the 16th of each month.</p>
 <form class="start" method="post" action="/admin/run">
 <label>Sites to crawl
 <select name="limit">
 ${LIMITS.map((limit) => `<option value="${limit}"${limit === preferred ? ' selected' : ''}>Top ${number(limit)}</option>`).join('')}
 </select></label>
-<label>Admin token <input type="password" name="token" required autocomplete="current-password"></label>
 <label class="check"><input type="checkbox" name="force" value="1"> Abandon a crawl already in progress</label>
 <button>Start crawl</button>
-<button formaction="/admin/page">Rewrite the map page</button>
-</form>`;
+</form>
+<h2>Map page</h2>
+<p>The map page is a file written when a crawl is published. Rewrite it after a deploy that changes its HTML.</p>
+<form class="start" method="post" action="/admin/page"><button>Rewrite the map page</button></form>
+</main>`;
+  return layout(
+    env,
+    'Admin · Favorite Icons of Internet',
+    '<script type="module" src="/crawl-progress.js"></script>',
+    body,
+  );
 }
 
 function statsPage(env: Env, snapshot: Snapshot, runs: RunRecord[], url: URL): string {
@@ -222,12 +243,6 @@ function statsPage(env: Env, snapshot: Snapshot, runs: RunRecord[], url: URL): s
   const selected =
     runs.find((run) => run.id === requested) ??
     runs.find((run) => run.id === snapshot.published?.id);
-  const messages: Record<string, string> = {
-    forbidden: 'That admin token is not right.',
-    limit: 'Choose how many sites to crawl.',
-    busy: 'A crawl is already in progress; it was left running.',
-    page: 'The map page is being rewritten from the published crawl.',
-  };
   const body = `<main class="page">
 <h1>Crawl statistics</h1>
 <p><a href="${MAP_PATH}">Back to the map</a></p>
@@ -236,9 +251,6 @@ function statsPage(env: Env, snapshot: Snapshot, runs: RunRecord[], url: URL): s
 <h2>All crawls</h2>
 ${runsTable(runs, selected?.id)}
 ${runDetails(selected)}
-<h2>Start a crawl</h2>
-<p>A crawl also starts by itself on the 16th of each month.</p>
-${startForm(env, messages[url.searchParams.get('error') ?? ''] ?? null)}
 </main>`;
   return layout(
     env,
@@ -250,7 +262,7 @@ ${startForm(env, messages[url.searchParams.get('error') ?? ''] ?? null)}
 
 /**
  * Writes the map page and its tile list to R2 as finished files. Runs once per published
- * crawl (and on request from /stats), so viewing the map never touches the Durable Object.
+ * crawl (and on request from /admin), so viewing the map never touches the Durable Object.
  */
 export async function publishPage(env: Env): Promise<void> {
   const map = (await env.CATALOG.getByName('catalog').getMap()) as MapInfo;
@@ -304,60 +316,62 @@ async function cached(
   return response;
 }
 
-async function tokenMatches(env: Env, given: string): Promise<boolean> {
-  if (!env.ADMIN_TOKEN) return false;
+async function sameText(a: string, b: string): Promise<boolean> {
   const encoder = new TextEncoder();
-  const [a, b] = await Promise.all(
-    [given, env.ADMIN_TOKEN].map((text) => crypto.subtle.digest('SHA-256', encoder.encode(text))),
+  const [x, y] = await Promise.all(
+    [a, b].map((text) => crypto.subtle.digest('SHA-256', encoder.encode(text))),
   );
-  return crypto.subtle.timingSafeEqual(a, b);
+  return crypto.subtle.timingSafeEqual(x, y);
 }
 
 /**
- * Starts a crawl. Two callers: the form on /stats (token in the form, answered with a
- * redirect back to the page) and scripts (Authorization: Bearer, answered with JSON).
+ * Whether the request comes from a system admin. Login is StartupAPI's job (the Worker in
+ * startup-api/ stands in front of this one): it removes any X-StartupAPI-* header a visitor
+ * sends and sets its own, along with the shared ORIGIN_SECRET. Without that secret the
+ * headers prove nothing, so nobody is an admin.
  */
-async function startCrawl(request: Request, env: Env, url: URL): Promise<Response> {
-  const catalog = env.CATALOG.getByName('catalog');
-  const isForm = (request.headers.get('content-type') ?? '').includes('form');
-  const form = isForm ? await request.formData() : null;
-  const field = (name: string) => {
-    const value = form?.get(name);
-    return typeof value === 'string' ? value : url.searchParams.get(name);
-  };
-  const back = (query: string) => Response.redirect(`${url.origin}/stats${query}`, 303);
-
-  const token = form
-    ? (field('token') ?? '')
-    : (request.headers.get('authorization') ?? '').replace(/^Bearer /, '');
-  if (!(await tokenMatches(env, token)))
-    return form ? back('?error=forbidden') : new Response('Forbidden', { status: 403 });
-  const limit = Number(field('limit') ?? env.CRAWL_LIMIT);
-  if (!Number.isInteger(limit) || limit < 1)
-    return form ? back('?error=limit') : new Response('Bad limit', { status: 400 });
-
-  const before = (await catalog.snapshot()).run?.id;
-  const run = await catalog.startRun(limit, field('force') !== null);
-  if (!form) return Response.json(run);
-  return back(run.id === before ? '?error=busy' : '');
+async function isAdmin(request: Request, env: Env): Promise<boolean> {
+  if (!env.ORIGIN_SECRET) return false;
+  const secret = request.headers.get('x-startupapi-origin-secret') ?? '';
+  if (!(await sameText(secret, env.ORIGIN_SECRET))) return false;
+  const user = request.headers.get('x-startupapi-user-id');
+  const admins = (env.ADMIN_IDS ?? '').split(',').map((id) => id.trim());
+  return !!user && admins.includes(user);
 }
 
-/** Queues a rewrite of the static map page, for after a deploy that changes its template. */
-async function rebuildPage(request: Request, env: Env, url: URL): Promise<Response> {
-  const isForm = (request.headers.get('content-type') ?? '').includes('form');
-  const form = isForm ? await request.formData() : null;
-  const given = form
-    ? form.get('token')
-    : (request.headers.get('authorization') ?? '').replace(/^Bearer /, '');
-  if (!(await tokenMatches(env, typeof given === 'string' ? given : ''))) {
-    return form
-      ? Response.redirect(`${url.origin}/stats?error=forbidden`, 303)
-      : new Response('Forbidden', { status: 403 });
+/** /admin and everything under it. */
+async function handleAdmin(request: Request, env: Env, url: URL): Promise<Response> {
+  if (!(await isAdmin(request, env))) {
+    return new Response('Only an administrator can use this page.', { status: 403 });
   }
-  await env.QUEUE.send({ type: 'page' });
-  return form
-    ? Response.redirect(`${url.origin}/stats?error=page`, 303)
-    : Response.json({ queued: true });
+  const catalog = env.CATALOG.getByName('catalog');
+  const back = (done: string) => Response.redirect(`${url.origin}/admin?done=${done}`, 303);
+
+  if (request.method === 'GET' && url.pathname === '/admin') {
+    return new Response(adminPage(env, await catalog.snapshot(), url), {
+      headers: { ...HTML, 'cache-control': 'private, no-store' },
+    });
+  }
+  if (request.method !== 'POST') return new Response('Not found', { status: 404 });
+  // The session is a cookie, so a form on another site must not be able to act with it.
+  const origin = request.headers.get('origin');
+  if (!origin || new URL(origin).host !== url.host) {
+    return new Response('Cross-site request refused', { status: 403 });
+  }
+
+  if (url.pathname === '/admin/run') {
+    const form = await request.formData();
+    const limit = Number(form.get('limit') ?? env.CRAWL_LIMIT);
+    if (!Number.isInteger(limit) || limit < 1) return back('limit');
+    const before = (await catalog.snapshot()).run?.id;
+    const run = await catalog.startRun(limit, form.get('force') !== null);
+    return back(run.id === before ? 'busy' : 'started');
+  }
+  if (url.pathname === '/admin/page') {
+    await env.QUEUE.send({ type: 'page' });
+    return back('page');
+  }
+  return new Response('Not found', { status: 404 });
 }
 
 export async function handleRequest(
@@ -369,10 +383,8 @@ export async function handleRequest(
   const here = url.origin + url.pathname;
   const catalog = env.CATALOG.getByName('catalog');
 
-  if (url.pathname === '/admin/run' && request.method === 'POST')
-    return startCrawl(request, env, url);
-  if (url.pathname === '/admin/page' && request.method === 'POST')
-    return rebuildPage(request, env, url);
+  if (url.pathname === '/admin' || url.pathname.startsWith('/admin/'))
+    return handleAdmin(request, env, url);
   if (url.pathname === '/ws') return catalog.fetch(request);
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response('Method not allowed', { status: 405 });

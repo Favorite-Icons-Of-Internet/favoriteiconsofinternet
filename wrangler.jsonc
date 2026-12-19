@@ -33,6 +33,10 @@
     "CRUX_LIST_URL": "https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/current.csv.gz",
     "SITE_HOSTNAME": "www.favoriteiconsofinternet.com",
     // Set to the public URL of the R2 bucket's custom domain to serve tiles without invoking the Worker.
-    "TILE_BASE_URL": ""
+    "TILE_BASE_URL": "",
+    // System admins, who may use /admin: comma-separated StartupAPI user ids (shown at /users/api/me
+    // when signed in). Keep the same list in startup-api/wrangler.jsonc.
+    "ADMIN_IDS": ""
   }
+  // Secret: ORIGIN_SECRET (same value as on the StartupAPI Worker in startup-api/)
 }

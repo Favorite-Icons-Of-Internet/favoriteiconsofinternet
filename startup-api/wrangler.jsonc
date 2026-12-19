@@ -1,0 +1,50 @@
+// StartupAPI Cloudflare in front of the Favorite Icons of Internet app: handles login
+// (/users/*) and the access policy in src/index.ts, and passes every other request to the
+// favoriteiconsofinternet Worker (../wrangler.jsonc) through the ORIGIN service binding.
+// Bindings and migrations follow the package's wrangler.template.jsonc.
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "favoriteiconsofinternet-com",
+  "main": "src/index.ts",
+  "compatibility_date": "2025-09-27",
+  "compatibility_flags": ["global_fetch_strictly_public"],
+  // To put this Worker on the site's name, uncomment the route and deploy. Until then the
+  // app Worker keeps the name and this one answers on its workers.dev address.
+  // "routes": [{ "pattern": "www.favoriteiconsofinternet.com/*", "zone_name": "favoriteiconsofinternet.com" }],
+  "assets": {
+    // Framework assets are synced here from the package on install (see scripts/sync-assets.mjs).
+    "directory": "./public",
+    "run_worker_first": true,
+    "binding": "ASSETS"
+  },
+  "services": [{ "binding": "ORIGIN", "service": "favoriteiconsofinternet" }],
+  "vars": {
+    // System admins: comma-separated StartupAPI user ids (/users/api/me).
+    // Keep the same list in ../wrangler.jsonc.
+    "ADMIN_IDS": ""
+  },
+  "observability": {
+    "enabled": true
+  },
+  "r2_buckets": [
+    {
+      "binding": "IMAGE_STORAGE",
+      "bucket_name": "favoriteiconsofinternet-com-images"
+    }
+  ],
+  "durable_objects": {
+    "bindings": [
+      { "name": "USER", "class_name": "UserDO" },
+      { "name": "ACCOUNT", "class_name": "AccountDO" },
+      { "name": "SYSTEM", "class_name": "SystemDO" },
+      { "name": "CREDENTIAL", "class_name": "CredentialDO" }
+    ]
+  },
+  "migrations": [
+    { "tag": "v1", "new_sqlite_classes": ["UserDO"] },
+    { "tag": "v2", "new_sqlite_classes": ["AccountDO"] },
+    { "tag": "v3", "new_sqlite_classes": ["SystemDO"] },
+    { "tag": "v4", "new_sqlite_classes": ["CredentialDO"] }
+  ]
+  // Secrets: SESSION_SECRET, ORIGIN_SECRET (same value as on favoriteiconsofinternet)
+}

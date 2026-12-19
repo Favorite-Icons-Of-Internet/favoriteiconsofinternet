@@ -8,8 +8,10 @@ export interface Env {
   CRUX_LIST_URL: string;
   SITE_HOSTNAME: string;
   TILE_BASE_URL: string;
-  /** Secret. Enables POST /admin/run when set. */
-  ADMIN_TOKEN?: string;
+  /** Secret shared with the StartupAPI Worker; proves a request came through it. */
+  ORIGIN_SECRET?: string;
+  /** System admins: comma-separated StartupAPI user ids. Same list as in startup-api/. */
+  ADMIN_IDS?: string;
 }
 
 /** One site to crawl. `domain` is the host without a leading "www." and is the catalog key. */

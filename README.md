@@ -25,17 +25,18 @@ Browser ─► Worker (SSR) ─► Catalog DO ────┘  results, slots, h
               └─► R2 (tiles, icons)          live progress over a hibernatable WebSocket
 ```
 
-| Piece                             | Role                                                                         |
-| --------------------------------- | ---------------------------------------------------------------------------- |
-| `src/index.ts`                    | Worker entry: HTTP, the monthly cron, the queue consumer                     |
-| `src/catalog.ts`                  | `Catalog` Durable Object: every site's state, icon history, map layout, runs |
-| `src/ingest.ts`, `src/crux.ts`    | Reads the CrUX top list and fans it out to the queue                         |
-| `src/crawl.ts`, `src/discover.ts` | Finds and fetches each site's icon; reads its title and preview image URL    |
-| `src/image.ts`                    | Decodes ICO/PNG/JPEG/GIF/WebP/SVG, normalises to 32×32, fingerprints         |
-| `src/tiles.ts`                    | Renders tiles (AVIF) and the social preview image                            |
-| `src/site.ts`                     | Server-rendered map and statistics pages, tile/icon/API routes               |
-| `public/icon-map.js`              | `<icon-map>` web component: links, popover, loading tiles beyond the centre  |
-| `public/crawl-progress.js`        | `<crawl-progress>` web component: live run progress                          |
+| Piece                             | Role                                                                               |
+| --------------------------------- | ---------------------------------------------------------------------------------- |
+| `src/index.ts`                    | Worker entry: HTTP, the monthly cron, the queue consumer                           |
+| `src/catalog.ts`                  | `Catalog` Durable Object: every site's state, icon history, map layout, runs       |
+| `src/ingest.ts`, `src/crux.ts`    | Reads the CrUX top list and fans it out to the queue                               |
+| `src/crawl.ts`, `src/discover.ts` | Finds and fetches each site's icon; reads its title and preview image URL          |
+| `src/image.ts`                    | Decodes ICO/PNG/JPEG/GIF/WebP/SVG, normalises to 32×32, fingerprints               |
+| `src/tiles.ts`                    | Renders tiles (AVIF) and the social preview image                                  |
+| `src/site.ts`                     | Server-rendered map and statistics pages, tile/icon/API routes                     |
+| `startup-api/`                    | StartupAPI Worker in front of the app: login, and the rule that `/admin` needs one |
+| `public/icon-map.js`              | `<icon-map>` web component: links, popover, loading tiles beyond the centre        |
+| `public/crawl-progress.js`        | `<crawl-progress>` web component: live run progress                                |
 
 ### The list
 
@@ -60,7 +61,7 @@ of the same domain count once.
   file (`details/<hash>.json`: every site's title, preview image and icon history) to R2.
   Viewing the map and opening popovers reads only those files; the Durable Object is
   used by search, the stats page and the crawl itself. After a deploy that changes the
-  page's HTML, press "Rewrite the map page" on `/stats` (or `POST /admin/page`).
+  page's HTML, press "Rewrite the map page" on `/admin`.
 - Sites with no usable icon are not on the map. Cells freed mid-tile stay empty until a
   newcomer arrives, and the last tile of each bucket is usually part-filled.
 
@@ -80,24 +81,50 @@ of the same domain count once.
 
 ## Setup
 
+Two Workers: the app (this directory) and [StartupAPI Cloudflare](https://github.com/StartupAPI/startup-api-cloudflare)
+in `startup-api/`, which stands in front of it and handles login.
+
 ```sh
 npm install
 npx wrangler r2 bucket create favoriteiconsofinternet
 npx wrangler queues create favoriteiconsofinternet-work
-npx wrangler secret put ADMIN_TOKEN     # any long random string
+npx wrangler secret put ORIGIN_SECRET   # any long random string
 npm run deploy
+
+cd startup-api
+npm install
+npx wrangler r2 bucket create favoriteiconsofinternet-com-images
+npx wrangler secret put SESSION_SECRET  # another long random string
+npx wrangler secret put ORIGIN_SECRET   # the same value as on the app
+npx wrangler deploy
 ```
 
-Start a crawl without waiting for the cron (the 16th of each month):
+With Workers Builds, each Worker is its own project on the repository: the app with root
+directory `/`, StartupAPI with root directory `startup-api` (build command `npm run build`,
+deploy command `npx wrangler deploy`).
 
-```sh
-curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "https://<host>/admin/run?limit=1000"
-```
+### Admin access
 
-To make the new map the home page, delete `public/index.html`, `public/_headers`,
-`public/og_image.webp` and `public/tile_*`, and set `MAP_PATH` in `src/site.ts` to `/`.
+The site is public; only `/admin` needs a login. StartupAPI (`startup-api/src/index.ts`)
+passes everything else straight through, and for `/admin` requires a signed-in user
+(Bluesky / AT Protocol login). The app then admits only the users listed in `ADMIN_IDS`
+and answers 403 to anyone else. It believes the user id only on requests that carry the
+shared `ORIGIN_SECRET`, so `/admin` cannot be used by reaching the app Worker directly.
 
-The same can be done from the form at the bottom of `/stats` (it asks for the token).
+To become an admin: open `/admin` on the StartupAPI Worker's address, sign in, read your
+id at `/users/api/me`, put it in `ADMIN_IDS` in both `wrangler.jsonc` and
+`startup-api/wrangler.jsonc`, and deploy both.
+
+`/admin` starts a crawl without waiting for the cron (the 16th of each month) and rewrites
+the map page.
+
+### Switching over
+
+- To put StartupAPI on the site's name, uncomment `routes` in `startup-api/wrangler.jsonc`
+  and deploy it, and take the name off the app Worker. Until then `/admin` works only on
+  the StartupAPI Worker's own address.
+- To make the new map the home page, delete `public/index.html`, `public/_headers`,
+  `public/og_image.webp` and `public/tile_*`, and set `MAP_PATH` in `src/site.ts` to `/`.
 
 Progress is live at `/stats`, which also lists every crawl ever run with its own breakdown
 (`/api/runs` has the same as JSON). To grow the map, raise `CRAWL_LIMIT` in `wrangler.jsonc`

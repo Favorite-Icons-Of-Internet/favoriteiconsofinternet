@@ -264,7 +264,6 @@ table {
 }
 
 .start select,
-.start input[type='password'],
 .start button {
   padding: 6px 10px;
   font: inherit;

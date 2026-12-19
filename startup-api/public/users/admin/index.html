@@ -1,0 +1,1155 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Admin Dashboard</title>
+    <style>
+      /* Color tokens, flipped by the user's OS color-scheme preference (with a
+         [data-theme] escape hatch) — same approach as the shared user pages
+         (/users/style.css) and the landing page. */
+      :root {
+        --bg: #f9f9f9;
+        --surface: #fff;
+        --surface-muted: #eee;
+        --hover-bg: #f0f0f0;
+        --text: #333;
+        --border: #ddd;
+        --border-light: #eee;
+        --accent: #ffcc00;
+        --accent-hover: #e6b800;
+        --on-accent: #202124;
+        --secondary-btn-bg: #eee;
+        --secondary-btn-hover-bg: #e0e0e0;
+      }
+
+      @media (prefers-color-scheme: dark) {
+        :root:not([data-theme='light']) {
+          --bg: #1a1a1a;
+          --surface: #2d2d2d;
+          --surface-muted: #333;
+          --hover-bg: #3c4043;
+          --text: #e0e0e0;
+          --border: #5f6368;
+          --border-light: #444;
+          --accent: #ffcc00;
+          --accent-hover: #e6b800;
+          --on-accent: #202124;
+          --secondary-btn-bg: #3c4043;
+          --secondary-btn-hover-bg: #4a4f54;
+        }
+      }
+
+      [data-theme='dark'] {
+        --bg: #1a1a1a;
+        --surface: #2d2d2d;
+        --surface-muted: #333;
+        --hover-bg: #3c4043;
+        --text: #e0e0e0;
+        --border: #5f6368;
+        --border-light: #444;
+        --accent: #ffcc00;
+        --accent-hover: #e6b800;
+        --on-accent: #202124;
+        --secondary-btn-bg: #3c4043;
+        --secondary-btn-hover-bg: #4a4f54;
+      }
+
+      body {
+        font-family:
+          system-ui,
+          -apple-system,
+          sans-serif;
+        padding: 2rem;
+        max-width: 1200px;
+        margin: 0 auto;
+        background: var(--bg);
+        color: var(--text);
+      }
+      h1,
+      h2 {
+        color: var(--text);
+      }
+      section {
+        background: var(--surface);
+        padding: 1.5rem;
+        border-radius: 8px;
+        box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+        margin-bottom: 2rem;
+      }
+      .search-bar {
+        display: flex;
+        gap: 0.5rem;
+        margin-bottom: 1rem;
+      }
+      input[type='text'] {
+        padding: 0.5rem;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        flex-grow: 1;
+        background: var(--surface);
+        color: var(--text);
+      }
+      button {
+        padding: 0.5rem 1rem;
+        background: var(--accent);
+        color: var(--on-accent);
+        border: none;
+        border-radius: 4px;
+        cursor: pointer;
+      }
+      button:hover {
+        background: var(--accent-hover);
+      }
+      table {
+        width: 100%;
+        border-collapse: collapse;
+      }
+      th,
+      td {
+        text-align: left;
+        padding: 0.75rem;
+        border-bottom: 1px solid var(--border-light);
+      }
+      th {
+        background: var(--hover-bg);
+      }
+      .actions {
+        display: flex;
+        gap: 0.5rem;
+      }
+      .secondary-btn {
+        background: var(--secondary-btn-bg);
+        color: var(--text);
+      }
+      .secondary-btn:hover {
+        background: var(--secondary-btn-hover-bg);
+      }
+      #toast {
+        position: fixed;
+        bottom: 1rem;
+        right: 1rem;
+        padding: 1rem;
+        background: #333;
+        color: white;
+        border-radius: 4px;
+        opacity: 0;
+        transition: opacity 0.3s;
+      }
+      dialog {
+        padding: 2rem;
+        border: none;
+        border-radius: 8px;
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+        width: 400px;
+        background: var(--surface);
+        color: var(--text);
+      }
+      dialog::backdrop {
+        background: rgba(0, 0, 0, 0.5);
+      }
+      dialog h3 {
+        margin-top: 0;
+      }
+      .form-group {
+        margin-bottom: 1rem;
+      }
+      .form-group label {
+        display: block;
+        margin-bottom: 0.5rem;
+        font-weight: 500;
+      }
+      .form-group input,
+      .form-group select {
+        width: 100%;
+        padding: 0.5rem;
+        border: 1px solid var(--border);
+        border-radius: 4px;
+        box-sizing: border-box;
+        background: var(--surface);
+        color: var(--text);
+      }
+      .modal-actions {
+        display: flex;
+        justify-content: flex-end;
+        gap: 0.5rem;
+        margin-top: 1.5rem;
+      }
+      /* Feature flags (same treatment as the PHP StartupAPI admin) */
+      .label {
+        display: inline-block;
+        padding: 0.1rem 0.4rem;
+        border-radius: 4px;
+        font-size: 0.75rem;
+        font-weight: bold;
+        white-space: nowrap;
+        background: #999;
+        color: #fff;
+      }
+      .label-down {
+        background: #d93025;
+      }
+      .label-all-users {
+        background: #1a73e8;
+      }
+      .label-on {
+        background: #1e8e3e;
+      }
+      tr.feature-disabled td {
+        color: silver;
+      }
+      .rollout {
+        display: grid;
+        grid-template-columns: 100px auto;
+        gap: 0.25rem 0.5rem;
+        align-items: center;
+        font-size: 0.85rem;
+      }
+      .progress {
+        height: 0.6rem;
+        background: var(--surface-muted);
+        border-radius: 3px;
+        overflow: hidden;
+      }
+      .progress > div {
+        height: 100%;
+        background: #1a73e8;
+      }
+      .feature-item {
+        margin-bottom: 0.5rem;
+      }
+      .feature-item label {
+        display: flex;
+        gap: 0.5rem;
+        align-items: baseline;
+      }
+      .feature-item.shut-down {
+        color: #d93025;
+        text-decoration: line-through;
+      }
+      .feature-item.disabled {
+        color: grey;
+        text-decoration: line-through;
+      }
+      .muted {
+        opacity: 0.7;
+        font-size: 0.85rem;
+      }
+      .feature-description {
+        display: block;
+        opacity: 0.7;
+        font-size: 0.85rem;
+      }
+      a {
+        color: #1a73e8;
+      }
+      /* Status badges on the user and account pages (as in the PHP StartupAPI admin) */
+      .label-admin {
+        background: #d93025;
+      }
+      .label-plan {
+        background: #1a73e8;
+        text-decoration: none;
+      }
+      .label-current {
+        background: #1e8e3e;
+      }
+      .danger-btn {
+        background: #d93025;
+        color: #fff;
+      }
+      .danger-btn:hover {
+        background: #b3261e;
+      }
+      .back-link {
+        display: inline-block;
+        margin-bottom: 1rem;
+      }
+      .entity-header {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 1rem;
+      }
+      .entity-header h2 {
+        margin: 0;
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      .entity-id {
+        font-size: 0.85rem;
+        font-weight: normal;
+        opacity: 0.7;
+      }
+      .entity-actions {
+        display: flex;
+        gap: 0.5rem;
+      }
+      .avatar {
+        width: 24px;
+        height: 24px;
+        border-radius: 50%;
+        vertical-align: middle;
+      }
+      .entity-header .avatar {
+        width: 40px;
+        height: 40px;
+      }
+      .name-cell {
+        display: flex;
+        align-items: center;
+        gap: 0.5rem;
+      }
+      .inline-form {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 0.5rem;
+        align-items: flex-end;
+      }
+      .inline-form .form-group {
+        margin-bottom: 0;
+        min-width: 12rem;
+        flex: 1;
+      }
+      .credentials li {
+        margin-bottom: 0.25rem;
+      }
+    </style>
+  </head>
+  <body data-ssr-plans="{{ssr:plans_json}}">
+    <power-strip providers="{{ssr:providers}}" style="position: absolute; top: 0; right: 0; z-index: 9999; border-radius: 0 0 0 0.3rem">
+      <svg viewBox="0 0 24 24" style="width: 1rem; height: 1rem"><path d="M7 2v11h3v9l7-12h-4l4-8z" fill="#ffcc00" /></svg>
+    </power-strip>
+    <script type="module" src="/users/power-strip.js" async></script>
+
+    <h1><a href="/users/admin/" style="color: inherit; text-decoration: none">StartupAPI Admin</a></h1>
+
+    <!-- The dashboard: users, accounts and features. Rows link to the user and account pages. -->
+    <div id="list-view" hidden>
+      <section id="users-section">
+        <h2>Users</h2>
+        <form
+          class="search-bar"
+          onsubmit="
+            event.preventDefault();
+            searchUsers();
+          "
+        >
+          <input type="text" id="user-search" placeholder="Search users by name or email..." />
+          <button type="submit">Search</button>
+        </form>
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Name</th>
+              <th>Email</th>
+              <th>Provider</th>
+              <th>Created</th>
+            </tr>
+          </thead>
+          <tbody id="users-table">
+            <!-- Users -->
+          </tbody>
+        </table>
+      </section>
+
+      <section id="accounts-section">
+        <div style="display: flex; justify-content: space-between; align-items: center; margin-bottom: 1rem">
+          <h2>Accounts</h2>
+          <button onclick="openCreateAccount()">Create Account</button>
+        </div>
+        <form
+          class="search-bar"
+          onsubmit="
+            event.preventDefault();
+            searchAccounts();
+          "
+        >
+          <input type="text" id="account-search" placeholder="Search accounts by name..." />
+          <button type="submit">Search</button>
+        </form>
+        <table>
+          <thead>
+            <tr>
+              <th>ID</th>
+              <th>Name</th>
+              <th>Status</th>
+              <th>Plan</th>
+              <th>Members</th>
+              <th>Created</th>
+            </tr>
+          </thead>
+          <tbody id="accounts-table">
+            <!-- Accounts -->
+          </tbody>
+        </table>
+      </section>
+
+      <section id="features-section" hidden>
+        <h2>Features</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Enabled</th>
+              <th>Feature</th>
+              <th colspan="2">Rolled-out to</th>
+            </tr>
+          </thead>
+          <tbody id="features-table">
+            <!-- Features -->
+          </tbody>
+        </table>
+      </section>
+    </div>
+
+    <!-- A user's page (/users/admin/users/<id>), laid out like the PHP StartupAPI admin's user.php -->
+    <div id="user-view" hidden>
+      <a class="back-link" href="/users/admin/">&larr; All users</a>
+      <section>
+        <div class="entity-header">
+          <h2 id="user-title"></h2>
+          <div class="entity-actions">
+            <button id="user-impersonate" onclick="impersonate(viewId)">Impersonate</button>
+            <button class="danger-btn" onclick="deleteUser(viewId)">Delete</button>
+          </div>
+        </div>
+        <p id="user-email"></p>
+        <p id="user-registered"></p>
+        <p id="user-provider"></p>
+      </section>
+
+      <section>
+        <h3>Profile</h3>
+        <form
+          class="inline-form"
+          onsubmit="
+            event.preventDefault();
+            saveUser();
+          "
+        >
+          <div class="form-group">
+            <label for="edit-user-name">Name</label>
+            <input type="text" id="edit-user-name" />
+          </div>
+          <div class="form-group">
+            <label for="edit-user-email">Email</label>
+            <input type="text" id="edit-user-email" />
+          </div>
+          <button type="submit">Save</button>
+        </form>
+      </section>
+
+      <section>
+        <h3>Authentication Credentials</h3>
+        <ul class="credentials" id="user-credentials"></ul>
+      </section>
+
+      <section>
+        <h3>Accounts</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>Account</th>
+              <th>Role</th>
+              <th>Plan</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="user-accounts-table"></tbody>
+        </table>
+      </section>
+
+      <section id="user-features-section" hidden>
+        <h3>Features</h3>
+        <p>You can enable or remove particular features for this user.</p>
+        <p class="muted">
+          Keep in mind that if set for a user, it overrides account feature settings, so most of the time you might want to control features
+          on the account level instead.
+        </p>
+        <div id="user-features-list"></div>
+        <button class="save-features" onclick="saveEntityFeatures()">Update features</button>
+      </section>
+    </div>
+
+    <!-- An account's page (/users/admin/accounts/<id>), laid out like the PHP StartupAPI admin's account.php -->
+    <div id="account-view" hidden>
+      <a class="back-link" href="/users/admin/">&larr; All accounts</a>
+      <section>
+        <div class="entity-header">
+          <h2 id="account-title"></h2>
+          <div class="entity-actions">
+            <button class="danger-btn" onclick="deleteAccount(viewId)">Delete</button>
+          </div>
+        </div>
+        <p id="account-status"></p>
+        <p id="account-created"></p>
+      </section>
+
+      <section>
+        <h3>Edit Account</h3>
+        <form
+          class="inline-form"
+          onsubmit="
+            event.preventDefault();
+            saveAccount();
+          "
+        >
+          <div class="form-group">
+            <label for="edit-account-name">Name</label>
+            <input type="text" id="edit-account-name" />
+          </div>
+          <div class="form-group">
+            <label for="edit-account-status">Status</label>
+            <select id="edit-account-status">
+              <option value="active">Active</option>
+              <option value="suspended">Suspended</option>
+              <option value="canceled">Canceled</option>
+            </select>
+          </div>
+          <div class="form-group">
+            <label for="edit-account-plan">Plan</label>
+            <select id="edit-account-plan">
+              <!-- Populated dynamically -->
+            </select>
+          </div>
+          <button type="submit">Save</button>
+        </form>
+      </section>
+
+      <section>
+        <h3>Account Users</h3>
+        <table>
+          <thead>
+            <tr>
+              <th>User</th>
+              <th>Role</th>
+              <th>Joined</th>
+              <th></th>
+            </tr>
+          </thead>
+          <tbody id="account-members-table"></tbody>
+        </table>
+        <h4>Add a user</h4>
+        <form
+          class="inline-form"
+          onsubmit="
+            event.preventDefault();
+            addMember();
+          "
+        >
+          <div class="form-group">
+            <label for="add-member-user">User</label>
+            <select id="add-member-user">
+              <option value="">-- Select User --</option>
+            </select>
+          </div>
+          <div class="form-group" style="min-width: 8rem; flex: 0">
+            <label for="add-member-role">Role</label>
+            <select id="add-member-role">
+              <option value="0">User</option>
+              <option value="1">Admin</option>
+            </select>
+          </div>
+          <button type="submit">Add</button>
+        </form>
+      </section>
+
+      <section id="account-features-section" hidden>
+        <h3>Features</h3>
+        <div id="account-features-list"></div>
+        <button class="save-features" onclick="saveEntityFeatures()">Update features</button>
+      </section>
+    </div>
+
+    <div id="toast"></div>
+
+    <!-- Create Account Modal -->
+    <dialog id="create-account-modal">
+      <h3>Create New Account</h3>
+      <div class="form-group">
+        <label for="create-account-name">Account Name</label>
+        <input type="text" id="create-account-name" placeholder="e.g. Acme Corp" />
+      </div>
+      <div class="form-group">
+        <label for="create-account-owner">Initial Owner (Optional)</label>
+        <select id="create-account-owner">
+          <option value="">-- No Owner --</option>
+          <!-- Populated dynamically -->
+        </select>
+      </div>
+      <div class="form-group">
+        <label for="create-account-plan">Initial Plan</label>
+        <select id="create-account-plan">
+          <!-- Populated dynamically -->
+        </select>
+      </div>
+      <div class="modal-actions">
+        <button class="secondary-btn" onclick="closeModal('create-account-modal')">Cancel</button>
+        <button onclick="createAccount()">Create</button>
+      </div>
+    </dialog>
+
+    <script>
+      const ADMIN_BASE = '/users/admin/';
+      const API_BASE = '/users/admin/api';
+      let currentUsers = [];
+      let availablePlans = [];
+      // The id of the user or account whose page is shown
+      let viewId = null;
+      // The user or account whose features are shown on its page
+      let featuresEntity = null;
+
+      const userUrl = (id) => `${ADMIN_BASE}users/${encodeURIComponent(id)}`;
+      const accountUrl = (id) => `${ADMIN_BASE}accounts/${encodeURIComponent(id)}`;
+
+      function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+      }
+
+      function getPlans() {
+        if (availablePlans.length > 0) return availablePlans;
+        const ssrPlans = document.body.getAttribute('data-ssr-plans');
+        if (ssrPlans && !ssrPlans.startsWith('{{ssr:')) {
+          try {
+            availablePlans = JSON.parse(ssrPlans);
+            return availablePlans;
+          } catch (e) {
+            console.error('Failed to parse SSR plans', e);
+          }
+        }
+        return [];
+      }
+
+      function planName(slug) {
+        const plan = getPlans().find((p) => p.slug === slug);
+        return plan ? plan.name : slug;
+      }
+
+      function planBadge(slug) {
+        return slug
+          ? `<span class="label label-plan">${escapeHtml(planName(slug))}</span>`
+          : '<span class="label label-admin">NO PLAN</span>';
+      }
+
+      function roleBadge(role) {
+        return role === 1 ? '<span class="label label-admin">admin</span>' : '<span class="label">user</span>';
+      }
+
+      function populatePlanSelect(selectId, selectedValue) {
+        const select = document.getElementById(selectId);
+        const plans = getPlans();
+
+        // Hide the entire form-group if there's only one plan
+        const formGroup = select.closest('.form-group');
+        if (formGroup) {
+          formGroup.style.display = plans.length > 1 ? 'block' : 'none';
+        }
+
+        select.innerHTML = plans
+          .map((p) => `<option value="${escapeHtml(p.slug)}" ${p.slug === selectedValue ? 'selected' : ''}>${escapeHtml(p.name)}</option>`)
+          .join('');
+      }
+
+      function formatDateTime(ms) {
+        return ms ? new Date(ms).toLocaleString() : '-';
+      }
+
+      function daysAgo(ms) {
+        const days = Math.floor((Date.now() - ms) / 86400000);
+        return `${days} day${days === 1 ? '' : 's'} ago`;
+      }
+
+      async function fetchAPI(endpoint, options = {}) {
+        try {
+          const res = await fetch(`${API_BASE}${endpoint}`, options);
+          if (res.status === 403) {
+            showToast('Access Denied. Admin privileges required.');
+            return null;
+          }
+          if (!res.ok) throw new Error(res.status === 404 ? 'Not found' : 'Request failed');
+          return await res.json();
+        } catch (e) {
+          showToast(e.message);
+          return null;
+        }
+      }
+
+      /** Send a change; returns whether it worked. */
+      async function sendAPI(method, endpoint, body) {
+        const res = await fetch(`${API_BASE}${endpoint}`, {
+          method,
+          headers: body ? { 'Content-Type': 'application/json' } : undefined,
+          body: body ? JSON.stringify(body) : undefined,
+        });
+        return res;
+      }
+
+      // ---------------------------------------------------------------
+      // Dashboard
+      // ---------------------------------------------------------------
+
+      async function searchUsers() {
+        const query = document.getElementById('user-search').value;
+        const users = await fetchAPI(`/users?q=${encodeURIComponent(query)}`);
+        if (users) {
+          currentUsers = users;
+          renderUsers(users);
+        }
+      }
+
+      async function searchAccounts() {
+        const query = document.getElementById('account-search').value;
+        const accounts = await fetchAPI(`/accounts?q=${encodeURIComponent(query)}`);
+        if (accounts) {
+          renderAccounts(accounts);
+        }
+      }
+
+      function renderUsers(users) {
+        const tbody = document.getElementById('users-table');
+        tbody.innerHTML = users
+          .map(
+            (u) => `
+                <tr>
+                    <td>${escapeHtml(u.id.substring(0, 8))}...</td>
+                    <td>
+                      <div class="name-cell">
+                        <img class="avatar" src="${escapeHtml(u.picture || '')}" alt="" onerror="this.style.display='none'">
+                        <a href="${userUrl(u.id)}">${escapeHtml(u.name || u.email || u.id)}</a>
+                        ${u.is_admin ? '<span class="label label-admin">Admin</span>' : ''}
+                      </div>
+                    </td>
+                    <td>${escapeHtml(u.email || '-')}</td>
+                    <td>${escapeHtml(u.provider || '-')}</td>
+                    <td>${new Date(u.created_at).toLocaleDateString()}</td>
+                </tr>
+            `,
+          )
+          .join('');
+      }
+
+      function renderAccounts(accounts) {
+        const tbody = document.getElementById('accounts-table');
+        tbody.innerHTML = accounts
+          .map(
+            (a) => `
+                <tr>
+                    <td>${escapeHtml(a.id.substring(0, 8))}...</td>
+                    <td><a href="${accountUrl(a.id)}">${escapeHtml(a.name || a.id)}</a></td>
+                    <td>${escapeHtml(a.status || '-')}</td>
+                    <td>${escapeHtml(planName(a.plan) || '-')}</td>
+                    <td>${a.member_count || 0}</td>
+                    <td>${new Date(a.created_at).toLocaleDateString()}</td>
+                </tr>
+            `,
+          )
+          .join('');
+      }
+
+      function openCreateAccount() {
+        const ownerSelect = document.getElementById('create-account-owner');
+        // Reset and populate owners from currentUsers
+        ownerSelect.innerHTML = '<option value="">-- No Owner --</option>';
+        currentUsers.forEach((u) => {
+          const option = document.createElement('option');
+          option.value = u.id;
+          option.textContent = `${u.name || u.id} (${u.email || 'no email'})`;
+          ownerSelect.appendChild(option);
+        });
+
+        document.getElementById('create-account-name').value = '';
+        populatePlanSelect('create-account-plan', 'free');
+        document.getElementById('create-account-modal').showModal();
+      }
+
+      async function createAccount() {
+        const name = document.getElementById('create-account-name').value;
+        const ownerId = document.getElementById('create-account-owner').value;
+        const plan = document.getElementById('create-account-plan').value;
+
+        if (!name) {
+          showToast('Account name is required');
+          return;
+        }
+
+        const res = await sendAPI('POST', '/accounts', { name, ownerId, plan });
+        if (res.ok) {
+          const { id } = await res.json();
+          // Go straight to the new account's page.
+          window.location.href = accountUrl(id);
+        } else {
+          showToast('Creation failed');
+        }
+      }
+
+      function closeModal(id) {
+        document.getElementById(id).close();
+      }
+
+      // Close dialog when clicking on backdrop
+      document.querySelectorAll('dialog').forEach((dialog) => {
+        dialog.addEventListener('click', (event) => {
+          const rect = dialog.getBoundingClientRect();
+          const isInDialog =
+            rect.top <= event.clientY &&
+            event.clientY <= rect.top + rect.height &&
+            rect.left <= event.clientX &&
+            event.clientX <= rect.left + rect.width;
+          if (!isInDialog) {
+            dialog.close();
+          }
+        });
+      });
+
+      // Status label for a feature: shut down, rolled out to all users, on, or off.
+      function featureStatusLabel(f) {
+        if (f.emergency_shutdown) return '<span class="label label-down">down</span>';
+        if (f.rolled_out_to_all_users) return '<span class="label label-all-users">all users</span>';
+        if (f.enabled) return '<span class="label label-on">on</span>';
+        return '<span class="label">off</span>';
+      }
+
+      function percentOf(count, total) {
+        return total ? Math.floor((count * 10000) / total) / 100 : 0;
+      }
+
+      async function loadFeatures() {
+        const data = await fetchAPI('/features');
+        if (!data) return;
+        document.getElementById('features-section').hidden = data.features.length === 0;
+        renderFeatures(data);
+      }
+
+      function renderFeatures({ features, total_users, total_accounts }) {
+        document.getElementById('features-table').innerHTML = features
+          .map((f) => {
+            const allUsers = f.rolled_out_to_all_users;
+            const userPercent = percentOf(f.user_count, total_users);
+            const accountPercent = percentOf(f.account_count, total_accounts);
+            return `
+                <tr class="${f.enabled ? 'feature-enabled' : 'feature-disabled'}">
+                    <td>${featureStatusLabel(f)}</td>
+                    <td>${escapeHtml(f.name)}${featureDescriptionHtml(f)}</td>
+                    <td ${allUsers ? 'colspan="2"' : ''}>
+                      <label><input type="checkbox" ${allUsers ? 'checked' : ''} disabled /> All users</label>
+                    </td>
+                    ${
+                      allUsers
+                        ? ''
+                        : `<td>
+                      <div class="rollout">
+                        <div class="progress"><div style="width: ${userPercent}%"></div></div>
+                        <span>${f.user_count} users (${userPercent}%)</span>
+                        <div class="progress"><div style="width: ${accountPercent}%"></div></div>
+                        <span>${f.account_count} accounts (${accountPercent}%)</span>
+                      </div>
+                    </td>`
+                    }
+                </tr>
+            `;
+          })
+          .join('');
+      }
+
+      function featureDescriptionHtml(f) {
+        return f.description ? `<span class="feature-description">${escapeHtml(f.description)}</span>` : '';
+      }
+
+      // ---------------------------------------------------------------
+      // User page
+      // ---------------------------------------------------------------
+
+      async function loadUserPage() {
+        const [user, memberships] = await Promise.all([fetchAPI(`/users/${viewId}`), fetchAPI(`/users/${viewId}/memberships`)]);
+        if (!user) {
+          document.getElementById('user-title').textContent = 'User not found';
+          return;
+        }
+        document.title = `${user.name || user.email || user.id} – Admin`;
+        document.getElementById('user-title').innerHTML = `
+          ${user.picture ? `<img class="avatar" src="${escapeHtml(user.picture)}" alt="" onerror="this.style.display='none'">` : ''}
+          ${escapeHtml(user.name || user.email || user.id)}
+          <span class="entity-id">(ID: ${escapeHtml(user.id)})</span>
+          ${user.is_admin ? '<span class="label label-admin">system admin</span>' : ''}`;
+        document.getElementById('user-email').innerHTML = user.email
+          ? `&#9993; <a href="mailto:${escapeHtml(user.email)}">${escapeHtml(user.email)}</a>`
+          : '<span class="muted">No email</span>';
+        document.getElementById('user-registered').innerHTML = user.created_at
+          ? `<b>Registered:</b> ${escapeHtml(formatDateTime(user.created_at))} <span class="label">${escapeHtml(daysAgo(user.created_at))}</span>`
+          : '';
+        document.getElementById('user-provider').innerHTML = user.provider ? `<b>Signed up with:</b> ${escapeHtml(user.provider)}` : '';
+        document.getElementById('edit-user-name').value = user.name || '';
+        document.getElementById('edit-user-email').value = user.email || '';
+
+        const credentials = user.credentials || [];
+        document.getElementById('user-credentials').innerHTML = credentials.length
+          ? credentials
+              .map(
+                (c) =>
+                  `<li><b>${escapeHtml(c.provider)}:</b> ${escapeHtml(c.handle || c.email || c.subject_id)}${
+                    c.created_at ? ` <span class="muted">(added ${escapeHtml(new Date(c.created_at).toLocaleDateString())})</span>` : ''
+                  }</li>`,
+              )
+              .join('')
+          : '<li class="muted">None</li>';
+
+        renderUserAccounts(memberships || []);
+        await loadEntityFeatures('user');
+      }
+
+      function renderUserAccounts(memberships) {
+        document.getElementById('user-accounts-table').innerHTML = memberships.length
+          ? memberships
+              .map(
+                (m) => `
+            <tr>
+              <td><a href="${accountUrl(m.account_id)}">${escapeHtml(m.account?.name || m.account_id)}</a></td>
+              <td>${roleBadge(m.role)} ${m.is_current ? '<span class="label label-current">current</span>' : ''}</td>
+              <td>${planBadge(m.account?.plan)}</td>
+              <td style="text-align: right">
+                <button class="secondary-btn" onclick="removeMembership('${escapeHtml(viewId)}', '${escapeHtml(m.account_id)}')">Remove</button>
+              </td>
+            </tr>`,
+              )
+              .join('')
+          : '<tr><td colspan="4" class="muted">Not a member of any account</td></tr>';
+      }
+
+      async function impersonate(userId) {
+        if (!confirm('Are you sure you want to log in as this user?')) return;
+        const res = await sendAPI('POST', '/impersonate', { userId });
+        if (res.ok) {
+          window.location.href = '/';
+        } else {
+          showToast('Impersonation failed');
+        }
+      }
+
+      async function saveUser() {
+        const name = document.getElementById('edit-user-name').value;
+        const email = document.getElementById('edit-user-email').value;
+        const res = await sendAPI('PUT', `/users/${viewId}`, { name, email });
+        showToast(res.ok ? 'User updated' : 'Update failed');
+        if (res.ok) loadUserPage();
+      }
+
+      async function deleteUser(userId) {
+        if (!confirm('Are you sure you want to PERMANENTLY delete this user? All data will be lost.')) return;
+        const res = await sendAPI('DELETE', `/users/${userId}`);
+        if (res.ok) {
+          window.location.href = ADMIN_BASE;
+        } else {
+          showToast('Deletion failed');
+        }
+      }
+
+      async function removeMembership(userId, accountId) {
+        if (!confirm('Are you sure you want to remove this user from the account?')) return;
+        const res = await sendAPI('DELETE', `/accounts/${accountId}/members/${userId}`);
+        showToast(res.ok ? 'Removed from the account' : 'Failed to remove from the account');
+        if (!res.ok) return;
+        if (viewId === userId) {
+          renderUserAccounts((await fetchAPI(`/users/${userId}/memberships`)) || []);
+        } else {
+          loadAccountMembers();
+        }
+      }
+
+      // ---------------------------------------------------------------
+      // Account page
+      // ---------------------------------------------------------------
+
+      async function loadAccountPage() {
+        const account = await fetchAPI(`/accounts/${viewId}`);
+        if (!account) {
+          document.getElementById('account-title').textContent = 'Account not found';
+          return;
+        }
+        document.title = `${account.name || account.id} – Admin`;
+        document.getElementById('account-title').innerHTML = `
+          Account: ${escapeHtml(account.name || account.id)}
+          <span class="entity-id">(ID: ${escapeHtml(account.id)})</span>`;
+        const active = (account.status || 'active') === 'active';
+        document.getElementById('account-status').innerHTML = `
+          <b>Status:</b> <span class="label ${active ? 'label-on' : 'label-admin'}">${escapeHtml(account.status || 'active')}</span>
+          &nbsp; <b>Current plan:</b> ${planBadge(account.plan)}`;
+        document.getElementById('account-created').innerHTML = account.created_at
+          ? `<b>Created:</b> ${escapeHtml(formatDateTime(account.created_at))} <span class="label">${escapeHtml(daysAgo(account.created_at))}</span>`
+          : '';
+        document.getElementById('edit-account-name').value = account.name || '';
+        document.getElementById('edit-account-status').value = account.status || 'active';
+        populatePlanSelect('edit-account-plan', account.plan || 'free');
+
+        await Promise.all([loadAccountMembers(), loadMemberCandidates(), loadEntityFeatures('account')]);
+      }
+
+      async function loadAccountMembers() {
+        const members = (await fetchAPI(`/accounts/${viewId}/members`)) || [];
+        document.getElementById('account-members-table').innerHTML = members.length
+          ? members
+              .map((m) => {
+                const name = m.user ? m.user.name || m.user.email || m.user_id : m.user_id;
+                const nextRole = m.role === 1 ? 0 : 1;
+                return `
+            <tr>
+              <td><a href="${userUrl(m.user_id)}">${escapeHtml(name)}</a></td>
+              <td>${roleBadge(m.role)}</td>
+              <td>${m.joined_at ? escapeHtml(new Date(m.joined_at).toLocaleDateString()) : '-'}</td>
+              <td style="text-align: right">
+                <button class="secondary-btn" onclick="setMemberRole('${escapeHtml(m.user_id)}', ${nextRole})">${nextRole === 1 ? 'Make admin' : 'Make user'}</button>
+                <button class="secondary-btn" onclick="removeMembership('${escapeHtml(m.user_id)}', '${escapeHtml(viewId)}')">Remove</button>
+              </td>
+            </tr>`;
+              })
+              .join('')
+          : '<tr><td colspan="4" class="muted">No users in this account</td></tr>';
+      }
+
+      async function loadMemberCandidates() {
+        const users = (await fetchAPI('/users')) || [];
+        const select = document.getElementById('add-member-user');
+        select.innerHTML = '<option value="">-- Select User --</option>';
+        users.forEach((u) => {
+          const option = document.createElement('option');
+          option.value = u.id;
+          option.textContent = `${u.name || u.id} (${u.email || 'no email'})`;
+          select.appendChild(option);
+        });
+      }
+
+      async function saveAccount() {
+        const name = document.getElementById('edit-account-name').value;
+        const status = document.getElementById('edit-account-status').value;
+        const plan = document.getElementById('edit-account-plan').value;
+        const res = await sendAPI('PUT', `/accounts/${viewId}`, { name, status, plan });
+        showToast(res.ok ? 'Account updated' : 'Update failed');
+        if (res.ok) loadAccountPage();
+      }
+
+      async function addMember() {
+        const userId = document.getElementById('add-member-user').value;
+        const role = parseInt(document.getElementById('add-member-role').value);
+        if (!userId) {
+          showToast('Please select a user');
+          return;
+        }
+        const res = await sendAPI('POST', `/accounts/${viewId}/members`, { user_id: userId, role });
+        showToast(res.ok ? 'User added' : 'Failed to add the user');
+        if (res.ok) loadAccountMembers();
+      }
+
+      async function setMemberRole(userId, role) {
+        const res = await sendAPI('PATCH', `/accounts/${viewId}/members/${userId}`, { role });
+        showToast(res.ok ? 'Role updated' : 'Failed to update the role');
+        if (res.ok) loadAccountMembers();
+      }
+
+      async function deleteAccount(accountId) {
+        if (!confirm('Are you sure you want to PERMANENTLY delete this account? All data will be lost.')) return;
+        const res = await sendAPI('DELETE', `/accounts/${accountId}`);
+        if (res.ok) {
+          window.location.href = ADMIN_BASE;
+        } else {
+          showToast('Deletion failed');
+        }
+      }
+
+      // ---------------------------------------------------------------
+      // Features of a user or an account (on its page)
+      // ---------------------------------------------------------------
+
+      async function loadEntityFeatures(kind) {
+        featuresEntity = { kind, id: viewId, features: [] };
+        const features = await fetchAPI(`/${kind}s/${viewId}/features`);
+        if (!features) return;
+        featuresEntity.features = features;
+        document.getElementById(`${kind}-features-section`).hidden = features.length === 0;
+        renderEntityFeatures();
+      }
+
+      // An override can't change a feature that is shut down, disabled or rolled out, or (for accounts) one the plan grants.
+      function isFeatureEditable(f) {
+        if (f.emergency_shutdown || !f.enabled || f.rolled_out_to_all_users) return false;
+        return !(featuresEntity.kind === 'account' && f.plan);
+      }
+
+      function renderEntityFeatures() {
+        const { kind, features } = featuresEntity;
+        document.getElementById(`${kind}-features-list`).innerHTML = features
+          .map((f) => {
+            const checked = f.rolled_out_to_all_users || f.override || (kind === 'account' && !!f.plan);
+            let itemClass = '';
+            let title = '';
+            if (f.emergency_shutdown) {
+              itemClass = 'shut-down';
+              title = 'Feature is shut down due to emergency';
+            } else if (!f.enabled) {
+              itemClass = 'disabled';
+              title = 'Feature is disabled';
+            }
+
+            let note = '';
+            if (f.enabled && f.rolled_out_to_all_users) {
+              note = '(Rolled out to all users)';
+            } else if (f.enabled && kind === 'account' && f.plan) {
+              note = `(Enabled by subscription plan: ${escapeHtml(f.plan.name)})`;
+            } else if (f.enabled && kind === 'user' && f.accounts.length > 0) {
+              note = `(Enabled in accounts: ${f.accounts.map((a) => `<a href="${accountUrl(a.id)}">${escapeHtml(a.name || a.id)}</a>`).join(', ')})`;
+            }
+
+            return `
+            <div class="feature-item ${itemClass}" title="${title}">
+              <label>
+                <input type="checkbox" data-feature-id="${escapeHtml(f.id)}" ${checked ? 'checked' : ''} ${isFeatureEditable(f) ? '' : 'disabled'} />
+                <span>${escapeHtml(f.name)} <span class="muted">${note}</span>${featureDescriptionHtml(f)}</span>
+              </label>
+            </div>
+          `;
+          })
+          .join('');
+        document.querySelector(`#${kind}-features-section .save-features`).disabled = !features.some(isFeatureEditable);
+      }
+
+      async function saveEntityFeatures() {
+        const { kind, id, features } = featuresEntity;
+        const changes = features
+          .filter(isFeatureEditable)
+          .map((f) => ({ id: f.id, override: f.override, checked: document.querySelector(`[data-feature-id="${f.id}"]`).checked }))
+          .filter((c) => c.checked !== c.override);
+
+        const results = await Promise.all(changes.map((c) => sendAPI(c.checked ? 'PUT' : 'DELETE', `/${kind}s/${id}/features/${c.id}`)));
+        showToast(results.every((r) => r.ok) ? 'Features updated' : 'Failed to update some features');
+        await loadEntityFeatures(kind);
+      }
+
+      function showToast(msg) {
+        const toast = document.getElementById('toast');
+        toast.innerText = msg;
+        toast.style.opacity = 1;
+        setTimeout(() => (toast.style.opacity = 0), 3000);
+      }
+
+      // Pick the view from the path: /users/admin/users/<id>, /users/admin/accounts/<id>, or the dashboard.
+      const page = window.location.pathname.match(/\/admin\/(users|accounts)\/([^/]+)\/?$/);
+      if (page) {
+        viewId = decodeURIComponent(page[2]);
+        if (page[1] === 'users') {
+          document.getElementById('user-view').hidden = false;
+          loadUserPage();
+        } else {
+          document.getElementById('account-view').hidden = false;
+          loadAccountPage();
+        }
+      } else {
+        document.getElementById('list-view').hidden = false;
+        loadFeatures();
+        searchUsers();
+        searchAccounts();
+      }
+    </script>
+  </body>
+</html>
