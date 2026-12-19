@@ -1,8 +1,38 @@
 {
+  "$schema": "node_modules/wrangler/config-schema.json",
   "name": "favoriteiconsofinternet",
-  "compatibility_date": "2025-12-29",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-08-01",
   "preview_urls": true,
-  "assets": {
-    "directory": "./dist"
+  // Static files (web components, CSS, site icon) are served for free, before the Worker runs.
+  "assets": { "directory": "./public" },
+  "durable_objects": {
+    "bindings": [{ "name": "CATALOG", "class_name": "Catalog" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Catalog"] }],
+  "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "favoriteiconsofinternet" }],
+  "queues": {
+    "producers": [{ "binding": "QUEUE", "queue": "favoriteiconsofinternet-work" }],
+    "consumers": [
+      {
+        "queue": "favoriteiconsofinternet-work",
+        // One message already carries a whole batch of origins (or one tile).
+        "max_batch_size": 1,
+        "max_concurrency": 50,
+        "max_retries": 2
+      }
+    ]
+  },
+  // 03:17 UTC on the 16th: CrUX publishes on the second Tuesday (the 8th–14th).
+  "triggers": { "crons": ["17 3 16 * *"] },
+  "limits": { "cpu_ms": 120000 },
+  "observability": { "enabled": true },
+  "vars": {
+    // How many top-ranked CrUX origins to crawl: 1000, 5000, 10000, 50000, 100000, 500000 or 1000000.
+    "CRAWL_LIMIT": "1000",
+    "CRUX_LIST_URL": "https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/current.csv.gz",
+    "SITE_HOSTNAME": "www.favoriteiconsofinternet.com",
+    // Set to the public URL of the R2 bucket's custom domain to serve tiles without invoking the Worker.
+    "TILE_BASE_URL": ""
   }
 }

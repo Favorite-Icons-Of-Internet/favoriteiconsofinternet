@@ -1,0 +1,222 @@
+import { env, runDurableObjectAlarm } from 'cloudflare:test';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import worker from '../src/index';
+import type { Env, MapInfo, SiteInfo, WorkMessage } from '../src/types';
+
+const testEnv = env as unknown as Env;
+
+// ---- A small fake web -----------------------------------------------------------------
+
+interface FakeSite {
+  rank: number;
+  /** Icon colour; undefined means the site has no icon at all. */
+  fill?: string;
+  title?: string;
+  down?: boolean;
+}
+
+let sites: Map<string, FakeSite>;
+
+const iconSvg = (fill: string) =>
+  `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="${fill}"/><circle cx="16" cy="16" r="8" fill="#fff"/></svg>`;
+
+function colour(n: number): string {
+  const part = (shift: number) =>
+    (((n * 2654435761) >>> shift) & 0xff).toString(16).padStart(2, '0');
+  return `#${part(0)}${part(8)}${part(16)}`;
+}
+
+async function gzip(text: string): Promise<ArrayBuffer> {
+  return new Response(
+    new Response(text).body!.pipeThrough(new CompressionStream('gzip')),
+  ).arrayBuffer();
+}
+
+async function fakeFetch(input: RequestInfo | URL): Promise<Response> {
+  const url = new URL(input instanceof Request ? input.url : input.toString());
+  if (url.href === testEnv.CRUX_LIST_URL) {
+    const rows = [...sites].map(([host, site]) => `https://${host},${site.rank}`);
+    return new Response(await gzip(['origin,rank', ...rows].join('\n')));
+  }
+  const site = sites.get(url.host);
+  if (!site || site.down) throw new TypeError('fetch failed');
+  const respond = (body: string, type: string, status = 200) => {
+    const response = new Response(body, { status, headers: { 'content-type': type } });
+    Object.defineProperty(response, 'url', { value: url.href });
+    return response;
+  };
+  if (url.pathname === '/') {
+    return respond(
+      `<!doctype html><html><head><title> ${site.title ?? url.host} &amp; friends </title>
+       <meta property="og:image" content="/social.png">
+       ${site.fill ? '<link rel="icon" href="/icon.svg">' : ''}</head><body><p>Hello</p></body></html>`,
+      'text/html',
+    );
+  }
+  if (url.pathname === '/icon.svg' && site.fill)
+    return respond(iconSvg(site.fill), 'image/svg+xml');
+  return respond('Not found', 'text/html', 404);
+}
+
+// ---- Driving the queue by hand ----------------------------------------------------------
+
+/** Delivers queued messages to the consumer, and runs alarms, until the run settles. */
+async function drain(queued: WorkMessage[]): Promise<void> {
+  const catalog = testEnv.CATALOG.getByName('catalog');
+  for (let guard = 0; guard < 2000; guard++) {
+    const body = queued.shift();
+    if (body) {
+      const message = {
+        body,
+        ack() {},
+        retry() {
+          throw new Error(`message ${body.type} failed`);
+        },
+      };
+      await worker.queue({ messages: [message] } as any, testEnv);
+      continue;
+    }
+    const state = (await catalog.snapshot()).run?.state;
+    if (state === 'published' || state === 'failed') return;
+    // Alarms may also fire on their own; either way, give the build a moment to queue work.
+    if (!(await runDurableObjectAlarm(catalog)))
+      await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  throw new Error('pipeline did not settle');
+}
+
+async function crawl(queued: WorkMessage[]): Promise<MapInfo> {
+  const catalog = testEnv.CATALOG.getByName('catalog');
+  await catalog.startRun(5000);
+  await drain(queued);
+  await drain(queued); // the social image and clean-up queued on publish
+  const snapshot = await catalog.snapshot();
+  expect(snapshot.run?.state).toBe('published');
+  return (await catalog.getMap()) as MapInfo;
+}
+
+const tileHosts = async (sig: string): Promise<(string | null)[]> =>
+  (await testEnv.BUCKET.get(`tiles/${sig}.json`))!.json();
+
+let queued: WorkMessage[];
+
+beforeEach(() => {
+  queued = [];
+  vi.stubGlobal('fetch', fakeFetch);
+  vi.spyOn(testEnv.QUEUE, 'send').mockImplementation(async (body) => {
+    queued.push(body);
+    return {} as any;
+  });
+  vi.spyOn(testEnv.QUEUE, 'sendBatch').mockImplementation(async (messages) => {
+    for (const { body } of messages) queued.push(body);
+    return {} as any;
+  });
+});
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+it('crawls, builds a stable map, and keeps icon history', async () => {
+  sites = new Map();
+  for (let n = 0; n < 150; n++) sites.set(`top${n}.test`, { rank: 1000, fill: colour(n) });
+  for (let n = 0; n < 80; n++) sites.set(`next${n}.test`, { rank: 5000, fill: colour(1000 + n) });
+  sites.set('www.top0.test', { rank: 1000, fill: '#123456' }); // same domain as top0.test
+  sites.set('noicon.test', { rank: 1000 });
+  sites.set('down.test', { rank: 1000, fill: '#000000', down: true });
+  sites.get('top5.test')!.fill = '#00aa00';
+  sites.get('top6.test')!.fill = '#0000cc';
+
+  // ---- First crawl ----
+  const first = await crawl(queued);
+  const catalog = testEnv.CATALOG.getByName('catalog');
+  let snapshot = await catalog.snapshot();
+  expect(snapshot.run).toMatchObject({ total: 232, processed: 232, updated: 230, failed: 2 });
+  expect(snapshot.published?.stats?.top_errors).toEqual(
+    expect.arrayContaining([
+      { error: 'HTTP 404', count: 1 },
+      { error: 'fetch failed', count: 1 },
+    ]),
+  );
+  // 150 top sites fill two tiles (the second half-empty); 80 more start a third.
+  expect(first.icons).toBe(230);
+  expect(first.tiles.map((tile) => tile.n)).toEqual([100, 50, 80]);
+  const firstHosts = await Promise.all(first.tiles.map((tile) => tileHosts(tile.sig)));
+  expect(firstHosts[0]).toHaveLength(100);
+  expect(firstHosts.flat().filter(Boolean)).toHaveLength(230);
+  expect(firstHosts[2]!.every((host) => host === null || host.startsWith('next'))).toBe(true);
+  expect(await testEnv.BUCKET.head(`tiles/${first.tiles[0].sig}.avif`)).not.toBeNull();
+  expect(await testEnv.BUCKET.head('og/image.jpg')).not.toBeNull();
+
+  let top5 = (await catalog.getSite('top5.test')) as SiteInfo;
+  expect(top5.title).toBe('top5.test & friends');
+  expect(top5.preview).toBe('https://top5.test/social.png');
+  expect(top5.history).toHaveLength(1);
+  expect(top5.history[0].current).toBe(true);
+
+  // ---- Second crawl: nothing changed, so nothing is rendered ----
+  const puts = vi.spyOn(testEnv.BUCKET, 'put');
+  const second = await crawl(queued);
+  expect(second.tiles).toEqual(first.tiles);
+  expect(puts.mock.calls.filter(([key]) => key.startsWith('tiles/'))).toHaveLength(0);
+  expect(puts.mock.calls.filter(([key]) => key.startsWith('icons/'))).toHaveLength(0);
+  snapshot = await catalog.snapshot();
+  expect(snapshot.run).toMatchObject({ processed: 232, updated: 0, unchanged: 230, failed: 2 });
+
+  // ---- Third crawl: a redesign, a re-encode, a departure and an arrival ----
+  const where = (host: string) => {
+    const tile = firstHosts.findIndex((hosts) => hosts.includes(host));
+    return { tile, cell: firstHosts[tile].indexOf(host) };
+  };
+  const top5At = where('top5.test');
+  const goneAt = where('next3.test');
+  sites.get('top5.test')!.fill = '#cc0000'; // new artwork
+  sites.get('top6.test')!.fill = '#0200cd'; // the same artwork, slightly different file
+  sites.get('top5.test')!.title = 'Renamed';
+  sites.delete('next3.test');
+  sites.set('newcomer.test', { rank: 5000, fill: '#777700' });
+
+  const third = await crawl(queued);
+  const thirdHosts = await Promise.all(third.tiles.map((tile) => tileHosts(tile.sig)));
+  const changed = third.tiles.map((tile, index) => tile.sig !== first.tiles[index].sig);
+  // Only the tiles holding top5 and the departed/arrived site were re-rendered.
+  expect(changed).toEqual([0, 1, 2].map((index) => index === top5At.tile || index === goneAt.tile));
+  // Everyone else is exactly where they were, and the newcomer took the freed cell.
+  expect(thirdHosts[top5At.tile][top5At.cell]).toBe('top5.test');
+  expect(thirdHosts[goneAt.tile][goneAt.cell]).toBe('newcomer.test');
+  expect(thirdHosts.flat().includes('next3.test')).toBe(false);
+
+  top5 = (await catalog.getSite('top5.test')) as SiteInfo;
+  expect(top5.title).toBe('Renamed & friends');
+  expect(top5.history.map((entry) => entry.current)).toEqual([false, true]);
+  const top6 = (await catalog.getSite('top6.test')) as SiteInfo;
+  expect(top6.history).toHaveLength(1); // the near-identical file did not add an entry
+
+  // ---- Fourth crawl: the site flips back to an icon it has used before ----
+  sites.get('top5.test')!.fill = '#00aa00';
+  await crawl(queued);
+  top5 = (await catalog.getSite('top5.test')) as SiteInfo;
+  expect(top5.history).toHaveLength(2);
+  expect(top5.history.map((entry) => entry.current)).toEqual([true, false]);
+
+  // ---- The site ----
+  const get = (path: string) =>
+    worker.fetch(new Request(`https://example.test${path}`) as any, testEnv, {
+      waitUntil() {},
+    } as any);
+  const home = await (await get('/')).text();
+  expect(home).toContain(`/tiles/${third.tiles[1].sig}.avif`);
+  expect(home.match(/<img /g)).toHaveLength(3);
+  expect(home).toContain('style="grid-area:2/2"'); // tile 0 at the centre of a 3×3 grid
+  const icon = await get(`/icons/${top5.history[0].icon}.png`);
+  expect(icon.headers.get('content-type')).toBe('image/png');
+  expect(new Uint8Array(await icon.arrayBuffer()).subarray(1, 4)).toEqual(
+    new TextEncoder().encode('PNG'),
+  );
+  const site = (await (await get('/api/site?host=www.top5.test')).json()) as SiteInfo;
+  expect(site.history).toHaveLength(2);
+  expect((await get('/stats')).status).toBe(200);
+  const start = new Request('https://example.test/admin/run', { method: 'POST' });
+  expect((await worker.fetch(start as any, testEnv, { waitUntil() {} } as any)).status).toBe(403); // no token configured
+});

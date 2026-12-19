@@ -1,0 +1,331 @@
+/**
+ * <icon-map> enhances the server-rendered grid of tile images:
+ *
+ * - every icon becomes a real link (an image-map <area>) with a popover naming the site;
+ * - the popover also shows the site's title, its social preview image, and every icon it
+ *   has had with the date each was introduced;
+ * - on maps too big to send as HTML, tiles outside the centre are added as they scroll
+ *   into view.
+ *
+ * Without JavaScript the centre of the map is still a plain grid of images.
+ */
+
+/** Position of the n-th tile on the square spiral. Mirrors src/spiral.ts. */
+function spiral(n) {
+  if (n === 0) return [0, 0];
+  const ring = Math.ceil((Math.sqrt(n + 1) - 1) / 2);
+  const side = ring * 2;
+  const offset = n - (side - 1) ** 2;
+  const step = offset % side;
+  switch (Math.floor(offset / side)) {
+    case 0:
+      return [ring, -ring + 1 + step];
+    case 1:
+      return [ring - 1 - step, ring];
+    case 2:
+      return [-ring, ring - 1 - step];
+    default:
+      return [-ring + 1 + step, -ring];
+  }
+}
+
+/** Inverse of spiral(): which tile sits at (x, y). */
+function spiralIndex(x, y) {
+  const ring = Math.max(Math.abs(x), Math.abs(y));
+  if (ring === 0) return 0;
+  const side = ring * 2;
+  const base = (side - 1) ** 2;
+  if (x === ring && y > -ring) return base + y + ring - 1;
+  if (y === ring) return base + side + ring - 1 - x;
+  if (x === -ring) return base + side * 2 + ring - 1 - y;
+  return base + side * 3 + x + ring - 1;
+}
+
+const day = (seconds) => new Date(seconds * 1000).toISOString().slice(0, 10);
+
+class IconMap extends HTMLElement {
+  #grid;
+  #icon;
+  #cell;
+  #tile;
+  #radius;
+  #tileBase;
+  #popover;
+  #shown = null; // the <area> the popover describes
+  #dismissed = null; // an <area> the reader just closed the popover on
+  #sites = new Map();
+  #manifest = null;
+  #placed = new Set();
+
+  connectedCallback() {
+    this.#grid = Number(this.getAttribute('grid')) || 10;
+    this.#icon = Number(this.getAttribute('icon')) || 32;
+    const border = Number(this.getAttribute('border')) || 0;
+    this.#cell = this.#icon + border * 2;
+    this.#tile = this.#cell * this.#grid;
+    this.#radius = (Number(getComputedStyle(this).getPropertyValue('--side')) - 1) / 2;
+    this.#tileBase = this.getAttribute('tile-base') || '/tiles/';
+
+    this.#popover = document.createElement('div');
+    this.#popover.className = 'icon-popover';
+    this.#popover.popover = 'auto';
+    this.append(this.#popover);
+
+    // "load" does not bubble, so listen in the capture phase.
+    this.addEventListener('load', (event) => this.#addAreas(event.target), true);
+    for (const img of this.querySelectorAll('img[data-tile]')) {
+      this.#placed.add(img.style.gridArea.replace(/\s/g, ''));
+      if (img.complete && img.naturalWidth) this.#addAreas(img);
+    }
+
+    this.addEventListener('focusin', (event) => this.#onEnter(event.target, true));
+    this.addEventListener('mouseover', (event) => this.#onEnter(event.target, false));
+    this.addEventListener('mouseout', (event) => this.#onLeave(event));
+    this.addEventListener('keydown', (event) => {
+      if (event.key === 'Escape' && this.#shown === document.activeElement)
+        this.#dismissed = this.#shown;
+    });
+    this.#popover.addEventListener('click', (event) => {
+      if (!event.target.closest('button')) return;
+      event.preventDefault();
+      this.#dismissed = this.#shown;
+      this.#shown?.focus();
+      this.#popover.hidePopover();
+    });
+    this.#popover.addEventListener('toggle', (event) => {
+      if (event.newState === 'closed') this.#shown = null;
+    });
+
+    if (this.hasAttribute('manifest')) this.#virtualise();
+  }
+
+  // ---- Links ------------------------------------------------------------------------
+
+  async #addAreas(img) {
+    if (!(img instanceof HTMLImageElement) || !img.dataset.tile || img.useMap) return;
+    const name = `map-${img.dataset.tile}`;
+    img.useMap = `#${name}`;
+    let hosts;
+    try {
+      hosts = await (await fetch(`${this.#tileBase}${img.dataset.tile}.json`)).json();
+    } catch {
+      img.useMap = '';
+      return;
+    }
+    const map = document.createElement('map');
+    map.name = name;
+    hosts.forEach((entry, index) => {
+      if (entry === null) return; // an empty cell
+      const host = entry;
+      const left = (index % this.#grid) * this.#cell + (this.#cell - this.#icon) / 2;
+      const top = Math.floor(index / this.#grid) * this.#cell + (this.#cell - this.#icon) / 2;
+      const area = document.createElement('area');
+      area.shape = 'rect';
+      area.coords = `${left},${top},${left + this.#icon},${top + this.#icon}`;
+      area.href = host.includes('://') ? host : `https://${host}`;
+      area.alt = host.replace(/^www\./, '');
+      area.dataset.host = host;
+      area.dataset.left = left;
+      area.dataset.top = top;
+      map.append(area);
+    });
+    img.after(map);
+  }
+
+  // ---- Popover ----------------------------------------------------------------------
+
+  #locked() {
+    // Keyboard focus pins the popover to the focused icon; hovering elsewhere does not move it.
+    return (
+      this.#shown &&
+      this.#shown === document.activeElement &&
+      this.#popover.matches(':popover-open')
+    );
+  }
+
+  #onEnter(area, focused) {
+    if (!(area instanceof HTMLAreaElement)) return;
+    if (this.#dismissed === area) {
+      if (!focused) this.#dismissed = null;
+      return;
+    }
+    if (!focused && this.#locked()) return;
+    this.#show(area);
+  }
+
+  #onLeave(event) {
+    if (!(event.target instanceof HTMLAreaElement)) return;
+    if (this.#popover.contains(event.relatedTarget) || this.#locked()) return;
+    this.#popover.hidePopover();
+  }
+
+  #show(area) {
+    const img = this.querySelector(`img[usemap="#${area.parentNode.name}"]`);
+    if (!img) return;
+    const left = Number(area.dataset.left);
+    const top = Number(area.dataset.top);
+
+    const sprite = document.createElement('span');
+    sprite.className = 'sprite';
+    const scale = 16 / this.#icon;
+    sprite.style.background = `url("${img.currentSrc || img.src}") ${-left * scale}px ${-top * scale}px / ${this.#tile * scale}px auto no-repeat`;
+    const name = document.createElement('span');
+    name.textContent = area.alt;
+    const close = document.createElement('button');
+    close.setAttribute('aria-label', 'Close');
+    close.textContent = '×';
+    const current = document.createElement('div');
+    current.className = 'current';
+    current.append(sprite, name, close);
+
+    this.#popover.replaceChildren(current);
+    this.#shown = area;
+    this.#popover.showPopover();
+    const rect = img.getBoundingClientRect();
+    const iconRect = new DOMRect(rect.left + left, rect.top + top, this.#icon, this.#icon);
+    this.#place(iconRect);
+    this.#showDetails(area, iconRect);
+  }
+
+  /** Adds the site's title, preview image and icon history once the pointer has settled. */
+  async #showDetails(area, iconRect) {
+    const host = area.dataset.host;
+    // A short pause, so sweeping the pointer across the map does not ask about every site.
+    if (!this.#sites.has(host)) await new Promise((resolve) => setTimeout(resolve, 250));
+    if (this.#shown !== area) return;
+    if (!this.#sites.has(host)) {
+      this.#sites.set(
+        host,
+        fetch(`/api/site?host=${encodeURIComponent(host)}`)
+          .then((response) => (response.ok ? response.json() : null))
+          .catch(() => null),
+      );
+    }
+    const site = await this.#sites.get(host);
+    if (this.#shown !== area || !site) return;
+    const place = () => this.#shown === area && this.#place(iconRect);
+
+    if (site.title) {
+      const title = document.createElement('p');
+      title.className = 'title';
+      title.textContent = site.title;
+      this.#popover.append(title);
+    }
+    if (site.preview) {
+      // Shown straight from the site: only the URL is stored. No referrer is sent.
+      const preview = document.createElement('img');
+      preview.className = 'preview';
+      preview.alt = '';
+      preview.referrerPolicy = 'no-referrer';
+      preview.addEventListener('load', place);
+      preview.addEventListener('error', () => {
+        preview.remove();
+        place();
+      });
+      preview.src = site.preview;
+      this.#popover.append(preview);
+    }
+    if (site.history.length > 0) {
+      const list = document.createElement('ol');
+      list.setAttribute('aria-label', `Icons ${area.alt} has used, oldest first`);
+      for (const entry of site.history) {
+        const item = document.createElement('li');
+        if (entry.current) item.setAttribute('aria-current', 'true');
+        const img = document.createElement('img');
+        img.src = `/icons/${entry.icon}.png`;
+        img.width = img.height = 32;
+        img.alt = entry.current ? 'Current icon' : 'Earlier icon';
+        const introduced = document.createElement('time');
+        introduced.dateTime = day(entry.first_seen);
+        introduced.textContent = day(entry.first_seen);
+        item.title = entry.current
+          ? `Introduced ${day(entry.first_seen)}, still in use`
+          : `Introduced ${day(entry.first_seen)}, last seen ${day(entry.last_seen)}`;
+        item.append(img, introduced);
+        list.append(item);
+      }
+      this.#popover.append(list);
+    }
+    place();
+  }
+
+  /** Puts the popover beside the icon: below, above, right or left, whichever fits first. */
+  #place(icon) {
+    const gap = 6;
+    const { width, height } = this.#popover.getBoundingClientRect();
+    const centreX = icon.left + icon.width / 2 - width / 2;
+    const centreY = icon.top + icon.height / 2 - height / 2;
+    const options = [
+      { fits: icon.bottom + gap + height <= innerHeight, left: centreX, top: icon.bottom + gap },
+      { fits: icon.top - gap - height >= 0, left: centreX, top: icon.top - gap - height },
+      { fits: icon.right + gap + width <= innerWidth, left: icon.right + gap, top: centreY },
+      { fits: icon.left - gap - width >= 0, left: icon.left - gap - width, top: centreY },
+    ];
+    const chosen = options.find((option) => option.fits) ?? options[0];
+    const clamp = (value, max) => Math.max(gap, Math.min(value, max - gap));
+    this.#popover.style.left = `${clamp(chosen.left, innerWidth - width)}px`;
+    this.#popover.style.top = `${clamp(chosen.top, innerHeight - height)}px`;
+  }
+
+  // ---- Tiles beyond the server-rendered centre --------------------------------------
+
+  async #virtualise() {
+    try {
+      this.#manifest = (await (await fetch(this.getAttribute('manifest'))).json()).tiles;
+    } catch {
+      return;
+    }
+    let queued = false;
+    const update = () => {
+      queued = false;
+      this.#fill();
+    };
+    addEventListener(
+      'scroll',
+      () => {
+        if (!queued) {
+          queued = true;
+          requestAnimationFrame(update);
+        }
+      },
+      { passive: true },
+    );
+    addEventListener('resize', update);
+    this.#fill();
+  }
+
+  #fill() {
+    const rect = this.getBoundingClientRect();
+    const margin = this.#tile; // one tile beyond each edge of the window
+    const first = (edge) => Math.floor((-edge - margin) / this.#tile) - this.#radius;
+    const last = (edge, size) => Math.floor((-edge + size + margin) / this.#tile) - this.#radius;
+    const fragment = document.createDocumentFragment();
+    for (
+      let y = Math.max(first(rect.top), -this.#radius);
+      y <= Math.min(last(rect.top, innerHeight), this.#radius);
+      y++
+    ) {
+      for (
+        let x = Math.max(first(rect.left), -this.#radius);
+        x <= Math.min(last(rect.left, innerWidth), this.#radius);
+        x++
+      ) {
+        const area = `${y + this.#radius + 1}/${x + this.#radius + 1}`;
+        if (this.#placed.has(area)) continue;
+        this.#placed.add(area);
+        const sig = this.#manifest[spiralIndex(x, y)];
+        if (!sig) continue;
+        const img = document.createElement('img');
+        img.dataset.tile = sig;
+        img.width = img.height = this.#tile;
+        img.alt = '';
+        img.style.gridArea = area;
+        img.src = `${this.#tileBase}${sig}.avif`;
+        fragment.append(img);
+      }
+    }
+    this.append(fragment);
+  }
+}
+
+customElements.define('icon-map', IconMap);

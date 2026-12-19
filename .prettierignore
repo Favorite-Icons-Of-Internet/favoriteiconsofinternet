@@ -1,7 +1,4 @@
 node_modules
-icons
-favicons*.json
-dist/*
-!dist/index.html
-build
-*.ejs
+.wrangler
+package-lock.json
+worker-configuration.d.ts

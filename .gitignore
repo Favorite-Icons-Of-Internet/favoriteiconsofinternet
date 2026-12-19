@@ -1,9 +1,5 @@
 node_modules
-favicons.json
-favicons-processed.json
-favicons-downloaded.json
-favicons-tiled.json
-domain-lists
+.wrangler
+.dev.vars
+worker-configuration.d.ts
 .DS_Store
-icons/
-stats.html
