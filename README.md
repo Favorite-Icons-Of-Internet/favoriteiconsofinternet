@@ -111,7 +111,7 @@ passes everything else straight through, and for `/admin` requires a signed-in u
 and answers 403 to anyone else. It believes the user id only on requests that carry the
 shared `ORIGIN_SECRET`, so `/admin` cannot be used by reaching the app Worker directly.
 
-To become an admin: open `/admin` on the StartupAPI Worker's address, sign in, read your
+To become an admin: open `/admin`, sign in, read your
 id at `/users/api/me`, put it in `ADMIN_IDS` in both `wrangler.jsonc` and
 `startup-api/wrangler.jsonc`, and deploy both.
 
@@ -120,9 +120,6 @@ the map page.
 
 ### Switching over
 
-- To put StartupAPI on the site's name, uncomment `routes` in `startup-api/wrangler.jsonc`
-  and deploy it, and take the name off the app Worker. Until then `/admin` works only on
-  the StartupAPI Worker's own address.
 - To make the new map the home page, delete `public/index.html`, `public/_headers`,
   `public/og_image.webp` and `public/tile_*`, and set `MAP_PATH` in `src/site.ts` to `/`.
 

@@ -8,10 +8,9 @@
   "main": "src/index.ts",
   "compatibility_date": "2025-09-27",
   "compatibility_flags": ["global_fetch_strictly_public"],
-  // To put this Worker on the site's name, uncomment the route and deploy (the name is
-  // currently a custom domain of the app Worker, which then gives it up). Until then this
-  // Worker answers on its workers.dev address.
-  // "routes": [{ "pattern": "favoriteiconsofinternet.com", "custom_domain": true }],
+  // The site's one name (www redirects to it). Removing this puts nothing in its place:
+  // give the name back to the app Worker first.
+  "routes": [{ "pattern": "favoriteiconsofinternet.com", "custom_domain": true }],
   "assets": {
     // Framework assets are synced here from the package on install (see scripts/sync-assets.mjs).
     "directory": "./public",
