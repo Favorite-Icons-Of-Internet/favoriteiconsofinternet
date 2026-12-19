@@ -30,7 +30,7 @@ export const OG_WIDTH = 1200;
 export const OG_HEIGHT = 630;
 
 export const USER_AGENT =
-  'Mozilla/5.0 (compatible; FavoriteIconsOfInternet/2.0; +https://www.favoriteiconsofinternet.com/)';
+  'Mozilla/5.0 (compatible; FavoriteIconsOfInternet/2.0; +https://favoriteiconsofinternet.com/)';
 
 /** Domains matching any of these are left out of the map. */
 export const EXCLUDE_PATTERNS = [/\.weebly\.com$/];

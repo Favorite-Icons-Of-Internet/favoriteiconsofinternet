@@ -1,7 +1,7 @@
 # Favorite Icons Of Internet
 
 A map of the favorite icons of the most visited sites on the internet.
-See https://www.favoriteiconsofinternet.com/
+See https://favoriteiconsofinternet.com/
 
 Everything runs on Cloudflare: one Worker, one SQLite-backed Durable Object, one Queue and
 one R2 bucket. Once a month the Worker crawls the top sites from the
