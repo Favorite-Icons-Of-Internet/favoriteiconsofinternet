@@ -1,0 +1,36 @@
+/** Icons are normalised to this many pixels square. */
+export const ICON_SIZE = 32;
+/** Transparent gap around every icon in a tile. */
+export const BORDER_SIZE = 2;
+/** Icons per tile row and column. */
+export const GRID_SIZE = 10;
+export const CELL_SIZE = ICON_SIZE + BORDER_SIZE * 2;
+export const TILE_SIZE = CELL_SIZE * GRID_SIZE;
+export const ICONS_PER_TILE = GRID_SIZE * GRID_SIZE;
+export const ICON_BYTES = ICON_SIZE * ICON_SIZE * 4;
+
+/** Queue messages are billed per message, so each one carries a batch of origins. */
+export const ORIGINS_PER_MESSAGE = 50;
+/** Workers allow six simultaneous outbound connections per invocation. */
+export const FETCH_CONCURRENCY = 6;
+export const FETCH_TIMEOUT_MS = 10_000;
+export const MAX_HTML_BYTES = 512 * 1024;
+export const MAX_ICON_BYTES = 1024 * 1024;
+export const MAX_ICON_DIMENSION = 2048;
+/** After this many consecutive failures a domain is only retried every third month. */
+export const MAX_FAILURES = 3;
+export const FAILURE_RETRY_SECONDS = 80 * 24 * 3600;
+
+/** Tiles rendered into the HTML (the centre 11×11); the rest are added by the web component. */
+export const SSR_TILES = 121;
+export const EAGER_TILES = 9;
+export const HIGH_PRIORITY_TILES = 4;
+
+export const OG_WIDTH = 1200;
+export const OG_HEIGHT = 630;
+
+export const USER_AGENT =
+  'Mozilla/5.0 (compatible; FavoriteIconsOfInternet/2.0; +https://favoriteiconsofinternet.com/)';
+
+/** Domains matching any of these are left out of the map. */
+export const EXCLUDE_PATTERNS = [/\.weebly\.com$/];

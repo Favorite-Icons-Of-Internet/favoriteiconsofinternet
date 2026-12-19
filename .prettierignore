@@ -1,7 +1,9 @@
 node_modules
-icons
-favicons*.json
-dist/*
-!dist/index.html
-build
-*.ejs
+.wrangler
+package-lock.json
+worker-configuration.d.ts
+# The original static site, kept as generated
+public/index.html
+public/tile_*.json
+startup-api/public
+startup-api/package-lock.json

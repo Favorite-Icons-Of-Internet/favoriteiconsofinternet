@@ -1,32 +1,28 @@
 {
-  "name": "bigquery-downloader",
-  "version": "1.0.0",
-  "description": "A script to download BigQuery table data to a JSON file.",
-  "main": "download-favicons.js",
+  "name": "favoriteiconsofinternet",
+  "version": "2.0.0",
+  "private": true,
+  "description": "A map of the favorite icons of the internet, crawled and rendered on Cloudflare.",
   "type": "module",
   "scripts": {
-    "dev": "npx http-server dist/",
-    "download:icons": "node download-favicons.js",
-    "download:data": "node download-favicons-data.js",
-    "process": "node process-favicons.js",
-    "migrate:icons": "node migrate-icons.js",
-    "stats": "node generate-stats.js",
-    "gen:tiles": "node generate-tiles.js",
-    "gen:tiles:force": "node generate-tiles.js --force",
-    "gen:tiles:emulate": "node generate-tiles.js --emulate",
-    "clean:tiles": "rm dist/index.html dist/tile* dist/_headers dist/og_image*",
+    "dev": "wrangler dev",
+    "deploy": "wrangler deploy",
+    "types": "wrangler types",
+    "typecheck": "wrangler types && tsc --noEmit",
+    "test": "vitest run",
     "format": "prettier --write ."
   },
-  "author": "",
   "license": "ISC",
   "dependencies": {
-    "@google-cloud/bigquery": "^7.7.1",
-    "commander": "^14.0.2",
-    "ejs": "^3.1.10",
-    "sharp": "^0.34.5",
-    "sharp-ico": "^0.1.5"
+    "@cf-wasm/photon": "^0.4.2",
+    "@jsquash/avif": "^2.1.1",
+    "@resvg/resvg-wasm": "^2.6.2"
   },
   "devDependencies": {
-    "prettier": "^3.7.4"
+    "@cloudflare/vitest-plugin": "^1.13.0",
+    "prettier": "^3.10.3",
+    "typescript": "^7.1.2",
+    "vitest": "^4.1.12",
+    "wrangler": "^4.176.0"
   }
 }
