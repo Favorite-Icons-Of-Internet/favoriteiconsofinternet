@@ -66,11 +66,12 @@ of the same domain count once.
   Viewing the map and opening popovers reads only those files; the Durable Object is
   used by search, the stats page and the crawl itself. After a deploy that changes the
   page's HTML, press "Rewrite the map page" on `/admin`.
-- **Adult sites are left out.** A site is not crawled if Cloudflare's family DNS resolver
+- **Adult and unsafe sites are left out.** A site is not crawled if Cloudflare's family DNS resolver
   (1.1.1.3) refuses its host, and is dropped if its home page labels itself adult (the
   `rating` meta tag). Nothing is kept for such a site, including icons stored before it
   was recognised; `/stats` counts how many were left out and why. The DNS filter also
-  refuses malware domains, which are counted with them. The resolver has no published
+  refuses piracy, gambling and malware domains (about a tenth of what it refuses in the
+  top 1,000), which are left out and counted with them. The resolver has no published
   rate limit, so its answer for a domain is remembered for 80 to 160 days and a failed
   lookup is tried once more. A site it could not be asked about is crawled anyway and
   counted on `/stats` as not checked.
