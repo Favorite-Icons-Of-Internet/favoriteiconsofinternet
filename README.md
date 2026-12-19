@@ -70,7 +70,10 @@ of the same domain count once.
   (1.1.1.3) refuses its host, and is dropped if its home page labels itself adult (the
   `rating` meta tag). Nothing is kept for such a site, including icons stored before it
   was recognised; `/stats` counts how many were left out and why. The DNS filter also
-  refuses malware domains, which are counted with them.
+  refuses malware domains, which are counted with them. The resolver has no published
+  rate limit, so its answer for a domain is remembered for 80 to 160 days and a failed
+  lookup is tried once more. A site it could not be asked about is crawled anyway and
+  counted on `/stats` as not checked.
 - Sites with no usable icon are not on the map. Cells freed mid-tile stay empty until a
   newcomer arrives, and the last tile of each bucket is usually part-filled.
 

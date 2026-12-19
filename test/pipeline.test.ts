@@ -20,6 +20,8 @@ interface FakeSite {
 }
 
 let sites: Map<string, FakeSite>;
+/** Hosts the family DNS filter was asked about, one entry per lookup. */
+let lookups: string[] = [];
 
 const iconSvg = (fill: string) =>
   `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="${fill}"/><circle cx="16" cy="16" r="8" fill="#fff"/></svg>`;
@@ -44,6 +46,8 @@ async function fakeFetch(input: RequestInfo | URL): Promise<Response> {
   }
   if (url.host === 'family.cloudflare-dns.com') {
     const name = url.searchParams.get('name')!;
+    lookups.push(name);
+    if (name === 'noicon.test') return new Response('Slow down', { status: 429 });
     const data = sites.get(name)?.blocked ? '0.0.0.0' : '192.0.2.1';
     return Response.json({ Status: 0, Answer: [{ name, type: 1, TTL: 60, data }] });
   }
@@ -153,7 +157,11 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
     updated: 230,
     failed: 2,
     filtered: 2,
+    unchecked: 1,
   });
+  // Every site is looked up once; the one whose lookup is refused is tried a second time.
+  expect(lookups).toHaveLength(235);
+  expect(lookups.filter((name) => name === 'noicon.test')).toHaveLength(2);
   // Adult sites are left out, by the DNS filter or by their own label, and counted.
   expect(snapshot.published?.stats?.filtered).toEqual(
     expect.arrayContaining([
@@ -192,7 +200,12 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
 
   // ---- Second crawl: nothing changed, so nothing is rendered ----
   const puts = vi.spyOn(testEnv.BUCKET, 'put');
+  lookups = [];
   const second = await crawl(queued);
+  // The filter's answers are remembered: only the site it never answered for is asked about,
+  // and the site it refused stays left out without being asked again.
+  expect(new Set(lookups)).toEqual(new Set(['noicon.test']));
+  expect((await catalog.snapshot()).run).toMatchObject({ filtered: 2, unchecked: 1 });
   expect(second.tiles).toEqual(first.tiles);
   expect(puts.mock.calls.filter(([key]) => key.startsWith('tiles/'))).toHaveLength(0);
   expect(puts.mock.calls.filter(([key]) => key.startsWith('icons/'))).toHaveLength(0);
@@ -373,4 +386,4 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   expect(await testEnv.BUCKET.head(`icons/${gone.history[0].icon}`)).toBeNull();
   expect(await (await get('/api/search?q=top9.test')).json()).toEqual([]);
   expect(await (await get('/stats')).text()).toContain('Adult sites left off the map');
-});
+}, 60_000);

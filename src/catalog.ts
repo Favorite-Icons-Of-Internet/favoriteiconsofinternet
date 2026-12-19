@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { mapConcurrent } from './concurrent';
-import { FETCH_CONCURRENCY, ICONS_PER_TILE } from './constants';
+import { FETCH_CONCURRENCY, FILTER_REASONS, ICONS_PER_TILE } from './constants';
 import { hostOf } from './crux';
 import { hash64, hex64 } from './hash';
 import type {
@@ -113,6 +113,8 @@ const ADDED_COLUMNS = [
   'ALTER TABLE origins ADD COLUMN shuffle INTEGER',
   'ALTER TABLE runs ADD COLUMN relayout INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE runs ADD COLUMN filtered INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE origins ADD COLUMN family_checked_at INTEGER',
+  'ALTER TABLE runs ADD COLUMN unchecked INTEGER NOT NULL DEFAULT 0',
 ];
 
 /**
@@ -147,6 +149,7 @@ interface RunRow {
   layout_done: number;
   relayout: number;
   filtered: number;
+  unchecked: number;
   cursor: string | null;
   attempts: number;
   note: string | null;
@@ -186,6 +189,7 @@ function toInfo(row: RunRow): RunInfo {
     failed: row.failed,
     skipped: row.skipped,
     filtered: row.filtered,
+    unchecked: row.unchecked,
     tiles_total: row.tiles_total,
     tiles_ready: row.tiles_ready,
     note: row.note,
@@ -317,8 +321,10 @@ export class Catalog extends DurableObject<Env> {
     if (domains.length === 0) return [];
     const marks = domains.map(() => '?').join(',');
     const states = this.#all<PrevState>(
-      `SELECT domain, icon, source_hash, icon_url, etag, last_modified, fail_count, checked_at
+      `SELECT domain, icon, source_hash, icon_url, etag, last_modified, fail_count, checked_at,
+              family_checked_at, (status = 'filtered' AND error = ?) AS family_refused
          FROM origins WHERE domain IN (${marks})`,
+      FILTER_REASONS.dns,
       ...domains,
     );
     const byDomain = new Map(states.map((state) => [state.domain, state]));
@@ -363,7 +369,7 @@ export class Catalog extends DurableObject<Env> {
     const run = this.#run(runId);
     if (!run || run.state === 'failed' || run.state === 'published') return;
     const time = now();
-    const counts = { updated: 0, unchanged: 0, failed: 0, skipped: 0, filtered: 0 };
+    const counts = { updated: 0, unchanged: 0, failed: 0, skipped: 0, filtered: 0, unchecked: 0 };
     const dropped: string[] = []; // icons of adult sites, to delete if no other site has them
     for (const r of results) {
       // Title and preview are replaced only when the home page was actually read this time.
@@ -519,6 +525,12 @@ export class Catalog extends DurableObject<Env> {
           break;
       }
     }
+    for (const r of results) {
+      // Remember that the family filter answered, so it is not asked again for a while.
+      if (r.family === 'failed') counts.unchecked++;
+      else if (r.family === 'answered')
+        this.#sql.exec('UPDATE origins SET family_checked_at = ? WHERE domain = ?', time, r.domain);
+    }
     const unused = [...new Set(dropped)].filter(
       (icon) => !this.#one('SELECT 1 FROM history WHERE icon = ? LIMIT 1', icon),
     );
@@ -528,7 +540,8 @@ export class Catalog extends DurableObject<Env> {
     if (run.state === 'building') return; // late arrivals: stored, but the count is closed
     this.#sql.exec(
       `UPDATE runs SET processed = processed + ?, updated = updated + ?, unchanged = unchanged + ?,
-         failed = failed + ?, skipped = skipped + ?, filtered = filtered + ?, progress_at = ?
+         failed = failed + ?, skipped = skipped + ?, filtered = filtered + ?,
+         unchecked = unchecked + ?, progress_at = ?
        WHERE id = ?`,
       results.length,
       counts.updated,
@@ -536,6 +549,7 @@ export class Catalog extends DurableObject<Env> {
       counts.failed,
       counts.skipped,
       counts.filtered,
+      counts.unchecked,
       time,
       runId,
     );

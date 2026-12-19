@@ -38,6 +38,14 @@ export const USER_AGENT =
  * malware) domains; those are not crawled.
  */
 export const FAMILY_DNS_URL = 'https://family.cloudflare-dns.com/dns-query';
+/**
+ * The resolver publishes no rate limit but may throttle bulk lookups, so an answer is
+ * remembered and a domain is asked about again only after 80 to 160 days (spread by
+ * domain, so the repeat lookups do not all land in one crawl).
+ */
+export const FAMILY_RECHECK_SECONDS = 80 * 24 * 3600;
+/** A lookup that fails is tried once more after about this long. */
+export const FAMILY_RETRY_MS = 1000;
 /** How an adult site was recognised; stored as the site's `error` and shown in the stats. */
 export const FILTER_REASONS = {
   dns: "refused by Cloudflare's family DNS filter",
