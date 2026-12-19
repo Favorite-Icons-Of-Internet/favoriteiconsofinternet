@@ -385,5 +385,7 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   expect(await catalog.getSite('top9.test')).toEqual({ title: null, preview: null, history: [] });
   expect(await testEnv.BUCKET.head(`icons/${gone.history[0].icon}`)).toBeNull();
   expect(await (await get('/api/search?q=top9.test')).json()).toEqual([]);
-  expect(await (await get('/stats')).text()).toContain('Adult sites left off the map');
+  expect(await (await get('/stats')).text()).toContain(
+    'Sites left off the map by the content filter',
+  );
 }, 60_000);

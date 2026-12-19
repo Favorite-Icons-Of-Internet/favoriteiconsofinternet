@@ -138,7 +138,7 @@ function runSummary(run: RunInfo | null): string {
   return `<div class="cards">
 ${field('state', 'State')}${field('limit', 'Sites requested')}${field('processed', 'Sites crawled')}
 ${field('updated', 'New or changed icons')}${field('unchanged', 'Unchanged')}${field('failed', 'Failed')}
-${field('skipped', 'Skipped')}${field('filtered', 'Adult sites left out')}${field('unchecked', 'Not checked for adult content')}${field('tiles_ready', 'Tiles rendered')}
+${field('skipped', 'Skipped')}${field('filtered', 'Left out by the content filter')}${field('unchecked', 'Not checked by the content filter')}${field('tiles_ready', 'Tiles rendered')}
 </div>
 <p><progress data-field="progress" max="${run.total ?? run.limit}" value="${run.processed}"></progress></p>
 <p class="note" data-field="note">${esc(run.note ?? '')}</p>`;
@@ -178,7 +178,7 @@ ${cell(run.stats?.icons)}${cell(run.stats?.unique_icons)}${cell(run.tiles_total)
   return `<div class="scroll"><table class="runs">
 <thead><tr><th scope="col">Crawl</th><th scope="col">Started</th><th scope="col">State</th><th scope="col">Took</th>
 <th scope="col">Requested</th><th scope="col">Crawled</th><th scope="col">New or changed</th><th scope="col">Unchanged</th>
-<th scope="col">Failed</th><th scope="col">Skipped</th><th scope="col">Adult, left out</th><th scope="col">Adult check failed</th><th scope="col">Icons on map</th><th scope="col">Distinct icons</th>
+<th scope="col">Failed</th><th scope="col">Skipped</th><th scope="col">Filtered out</th><th scope="col">Filter check failed</th><th scope="col">Icons on map</th><th scope="col">Distinct icons</th>
 <th scope="col">Tiles</th></tr></thead>
 <tbody>
 ${rows}
@@ -208,7 +208,7 @@ ${table(
 ${
   stats.filtered?.length
     ? table(
-        'Adult sites left off the map',
+        'Sites left off the map by the content filter',
         stats.filtered.map(({ reason, count }): [string, number] => [reason, count]),
       )
     : ''
