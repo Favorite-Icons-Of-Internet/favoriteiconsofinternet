@@ -3,7 +3,6 @@ import { readCruxList } from '../src/crux';
 import { cleanText, discoverIcons, sniffEncoding } from '../src/discover';
 import { HashSet64, hex64 } from '../src/hash';
 import { fingerprint, similar, toThumbnail } from '../src/image';
-import { arc, arcBounds, arcOf } from '../src/layout';
 import { runPhases, span } from '../src/phases';
 import type { RunInfo } from '../src/types';
 
@@ -15,31 +14,6 @@ function svg(fill: string, extra = ''): Uint8Array {
     `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" fill="${fill}"/><circle cx="16" cy="16" r="8" fill="#fff"/>${extra}</svg>`,
   );
 }
-
-describe('map layout', () => {
-  it('starts at the top centre and wraps arcs around it without gaps or overlaps', () => {
-    expect(arc(0)).toEqual([0, 0]);
-    // The first arc: left, right, down both sides, then the bottom centre.
-    expect([1, 2, 3, 4, 5].map(arc)).toEqual([
-      [-1, 0],
-      [1, 0],
-      [-1, 1],
-      [1, 1],
-      [0, 1],
-    ]);
-    const seen = new Set<string>();
-    for (let n = 0; n < 45; n++) {
-      const [x, y] = arc(n);
-      expect(y).toBeGreaterThanOrEqual(0); // nothing above the first tile
-      expect(Math.max(Math.abs(x), y)).toBe(arcOf(n));
-      seen.add(`${x},${y}`);
-    }
-    expect(seen.size).toBe(45); // exactly a block 9 wide and 5 tall
-    for (const n of [0, 1, 5, 6, 14, 15, 9999, 123456, 2 ** 40]) {
-      expect(arcOf(n + 1) - arcOf(n)).toBeGreaterThanOrEqual(0);
-    }
-  });
-});
 
 describe('CrUX list', () => {
   it('stops at the limit, merges www and bare origins, and applies exclusions', async () => {
@@ -137,27 +111,6 @@ describe('icons', () => {
     expect(similar(original.fingerprint, reshaped.fingerprint)).toBe(false);
     expect(fingerprint(original.rgba)).toBe(original.fingerprint);
   });
-});
-
-it('sizes the map to the tiles in use', () => {
-  expect(arcBounds(1)).toEqual({ left: 0, top: 0, cols: 1, rows: 1 });
-  expect(arcBounds(2)).toEqual({ left: 1, top: 0, cols: 2, rows: 1 });
-  // Six tiles complete the first arc: three across, two down.
-  expect(arcBounds(6)).toEqual({ left: 1, top: 0, cols: 3, rows: 2 });
-  expect(arcBounds(8)).toEqual({ left: 2, top: 0, cols: 5, rows: 2 });
-  for (const count of [2, 7, 10, 26, 400, 10000]) {
-    const { left, top, cols, rows } = arcBounds(count);
-    const used = new Set<string>();
-    for (let n = 0; n < count; n++) {
-      const [x, y] = arc(n);
-      expect(x + left).toBeGreaterThanOrEqual(0);
-      expect(x + left).toBeLessThan(cols);
-      expect(y + top).toBeGreaterThanOrEqual(0);
-      expect(y + top).toBeLessThan(rows);
-      used.add(`col${x + left}`).add(`row${y + top}`);
-    }
-    expect(used.size).toBe(cols + rows); // every row and column holds a tile
-  }
 });
 
 describe('crawl phases', () => {

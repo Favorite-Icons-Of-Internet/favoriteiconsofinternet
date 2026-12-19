@@ -10,65 +10,9 @@
  * <site-search> is the search box: it suggests sites as you type, then centres the chosen
  * one, opens its popover and records it in the URL hash, so the link can be shared.
  *
- * Without JavaScript the top of the map is still a plain grid of images.
+ * Tiles run in rank order, left to right and top to bottom, as many across as the window
+ * is wide. Without JavaScript the top of the map is still a plain grid of images.
  */
-
-/** Tiles before arc `r`. These three mirror src/layout.ts, which explains the layout. */
-const before = (r) => r * (2 * r - 1);
-
-/** Position of the n-th tile: tile 0 at the top centre, later ones in arcs around it. */
-function arc(n) {
-  let r = Math.ceil((Math.sqrt(9 + 8 * n) - 3) / 4);
-  while (before(r) > n) r--;
-  while (before(r + 1) <= n) r++;
-  const k = n - before(r);
-  if (k === 4 * r) return [0, r];
-  const side = k % 2 === 0 ? -1 : 1;
-  const step = Math.floor(k / 2);
-  return step <= r ? [side * r, step] : [side * (2 * r - step), r];
-}
-
-/** Inverse of arc(): which tile sits at (x, y). */
-function arcIndex(x, y) {
-  const r = Math.max(Math.abs(x), y);
-  if (x === 0) return before(r) + 4 * r;
-  const step = Math.abs(x) === r ? y : 2 * r - Math.abs(x);
-  return before(r) + step * 2 + (x > 0 ? 1 : 0);
-}
-
-/**
- * The square spiral that pages published before the arc layout use: tile 0 in the centre.
- * Kept so such a page still works until it is rewritten.
- */
-function spiral(n) {
-  if (n === 0) return [0, 0];
-  const ring = Math.ceil((Math.sqrt(n + 1) - 1) / 2);
-  const side = ring * 2;
-  const offset = n - (side - 1) ** 2;
-  const step = offset % side;
-  switch (Math.floor(offset / side)) {
-    case 0:
-      return [ring, -ring + 1 + step];
-    case 1:
-      return [ring - 1 - step, ring];
-    case 2:
-      return [-ring, ring - 1 - step];
-    default:
-      return [-ring + 1 + step, -ring];
-  }
-}
-
-/** Inverse of spiral(): which tile sits at (x, y). */
-function spiralIndex(x, y) {
-  const ring = Math.max(Math.abs(x), Math.abs(y));
-  if (ring === 0) return 0;
-  const side = ring * 2;
-  const base = (side - 1) ** 2;
-  if (x === ring && y > -ring) return base + y + ring - 1;
-  if (y === ring) return base + side + ring - 1 - x;
-  if (x === -ring) return base + side * 2 + ring - 1 - y;
-  return base + side * 3 + x + ring - 1;
-}
 
 const day = (seconds) => new Date(seconds * 1000).toISOString().slice(0, 10);
 
@@ -77,14 +21,8 @@ class IconMap extends HTMLElement {
   #icon;
   #cell;
   #tile;
-  // The grid holds only the rows and columns in use: the centre tile is #left columns
-  // and #top rows in, and the grid is #cols by #rows tiles.
-  #place; // tile number to (x, y), and back
-  #index;
-  #left;
-  #top;
-  #cols;
-  #rows;
+  #count; // tiles on the whole map
+  #cols; // tiles across, which follows the window's width
   #tileBase;
   #detailsBase;
   #popover;
@@ -94,7 +32,7 @@ class IconMap extends HTMLElement {
   #showing = 0; // counts openings, so a slow answer for an earlier one is dropped
   #details = new Map(); // details file name → promise of its contents
   #manifest = null;
-  #placed = new Map(); // grid area → <img>
+  #placed = new Map(); // tile number → <img>
   #areas = new WeakMap(); // <img> → promise of its links
 
   connectedCallback() {
@@ -103,19 +41,7 @@ class IconMap extends HTMLElement {
     const border = Number(this.getAttribute('border')) || 0;
     this.#cell = this.#icon + border * 2;
     this.#tile = this.#cell * this.#grid;
-    [this.#place, this.#index] =
-      this.getAttribute('layout') === 'arc' ? [arc, arcIndex] : [spiral, spiralIndex];
-    const style = getComputedStyle(this);
-    const size = (name) => Number(style.getPropertyValue(name));
-    if (style.getPropertyValue('--cols')) {
-      [this.#left, this.#top, this.#cols, this.#rows] = ['--left', '--top', '--cols', '--rows'].map(
-        size,
-      );
-    } else {
-      // A page published before the grid was trimmed: a full square around the centre.
-      this.#cols = this.#rows = size('--side');
-      this.#left = this.#top = (this.#cols - 1) / 2;
-    }
+    this.#count = Number(this.getAttribute('tiles')) || 0;
     this.#tileBase = this.getAttribute('tile-base') || '/tiles/';
     this.#detailsBase = this.getAttribute('details-base') || '/details/';
 
@@ -132,10 +58,13 @@ class IconMap extends HTMLElement {
 
     // "load" does not bubble, so listen in the capture phase.
     this.addEventListener('load', (event) => this.#addAreas(event.target), true);
-    for (const img of this.querySelectorAll('img[data-tile]')) {
-      this.#placed.set(img.style.gridArea.replace(/\s/g, ''), img);
+    // The page lists its tiles in order from the first.
+    this.querySelectorAll('img[data-tile]').forEach((img, n) => {
+      this.#placed.set(n, img);
       if (img.complete && img.naturalWidth) this.#addAreas(img);
-    }
+    });
+    this.#arrange();
+    addEventListener('resize', () => this.#arrange());
 
     this.addEventListener('focusin', (event) => this.#onEnter(event.target, true));
     this.addEventListener('mouseover', (event) => this.#onEnter(event.target, false));
@@ -253,7 +182,8 @@ class IconMap extends HTMLElement {
     const scale = 16 / this.#icon;
     sprite.style.background = `url("${img.currentSrc || img.src}") ${-left * scale}px ${-top * scale}px / ${this.#tile * scale}px auto no-repeat`;
     const name = document.createElement('span');
-    name.textContent = area.alt;
+    name.className = 'name';
+    name.textContent = name.title = area.alt;
     const close = document.createElement('button');
     close.setAttribute('aria-label', 'Close');
     close.textContent = '×';
@@ -266,13 +196,19 @@ class IconMap extends HTMLElement {
     pointer.className = 'pointer';
     this.#popover.replaceChildren(pointer, current);
     this.#shown = area;
-    // The popover is placed by CSS anchor positioning, against this marker over the icon.
-    this.#anchor.style.left = `${img.offsetLeft + left}px`;
-    this.#anchor.style.top = `${img.offsetTop + top}px`;
+    this.#moveAnchor(area);
     this.#anchor.hidden = false;
     this.#popover.showPopover();
     this.#point();
     this.#showDetails(area, img, ++this.#showing);
+  }
+
+  /** The popover is placed by CSS anchor positioning, against this marker over the icon. */
+  #moveAnchor(area) {
+    const img = this.querySelector(`img[usemap="#${area.parentNode.name}"]`);
+    if (!img) return;
+    this.#anchor.style.left = `${img.offsetLeft + Number(area.dataset.left)}px`;
+    this.#anchor.style.top = `${img.offsetTop + Number(area.dataset.top)}px`;
   }
 
   /**
@@ -330,7 +266,7 @@ class IconMap extends HTMLElement {
     if (site.title) {
       const title = document.createElement('p');
       title.className = 'title';
-      title.textContent = site.title;
+      title.textContent = title.title = site.title;
       this.#popover.append(title);
     }
     if (site.preview) {
@@ -393,45 +329,58 @@ class IconMap extends HTMLElement {
     this.#fill();
   }
 
+  /**
+   * Gives every tile its place for the current window width. Tiles sent with the page
+   * already flow into these places by themselves; tiles added later need to be told, and
+   * the map needs its full height so the page can be scrolled to them.
+   */
+  #arrange() {
+    const cols = Math.max(1, Math.round(this.clientWidth / this.#tile));
+    if (cols === this.#cols) return;
+    this.#cols = cols;
+    this.style.minHeight = `${Math.ceil(this.#count / cols) * this.#tile}px`;
+    for (const [n, img] of this.#placed) img.style.gridArea = this.#gridArea(n);
+    if (this.#shown) {
+      // The icon being shown has moved with its tile: follow it.
+      this.#moveAnchor(this.#shown);
+      this.#anchor.scrollIntoView({ block: 'center', inline: 'center', behavior: 'instant' });
+    }
+    if (this.#manifest) this.#fill();
+  }
+
   #fill() {
     const rect = this.getBoundingClientRect();
     const margin = this.#tile; // one tile beyond each edge of the window
+    const rows = Math.ceil(this.#count / this.#cols);
     // Grid lines (0-based, from the map's top-left) within a tile of the window
     const first = (edge) => Math.max(Math.floor((-edge - margin) / this.#tile), 0);
     const last = (edge, size, count) =>
       Math.min(Math.floor((-edge + size + margin) / this.#tile), count - 1);
     const fragment = document.createDocumentFragment();
-    for (
-      let y = first(rect.top) - this.#top;
-      y <= last(rect.top, innerHeight, this.#rows) - this.#top;
-      y++
-    ) {
-      for (
-        let x = first(rect.left) - this.#left;
-        x <= last(rect.left, innerWidth, this.#cols) - this.#left;
-        x++
-      ) {
-        if (this.#placed.has(this.#gridArea(x, y))) continue;
-        const tile = this.#manifest[this.#index(x, y)];
-        if (tile) fragment.append(this.#createTile(x, y, tile[0], tile[1]));
+    for (let y = first(rect.top); y <= last(rect.top, innerHeight, rows); y++) {
+      for (let x = first(rect.left); x <= last(rect.left, innerWidth, this.#cols); x++) {
+        const n = y * this.#cols + x;
+        if (this.#placed.has(n)) continue;
+        const tile = this.#manifest[n];
+        if (tile) fragment.append(this.#createTile(n, tile[0], tile[1]));
       }
     }
     this.append(fragment);
   }
 
-  #gridArea(x, y) {
-    return `${y + this.#top + 1}/${x + this.#left + 1}`;
+  #gridArea(n) {
+    return `${Math.floor(n / this.#cols) + 1}/${(n % this.#cols) + 1}`;
   }
 
-  #createTile(x, y, sig, details) {
+  #createTile(n, sig, details) {
     const img = document.createElement('img');
     img.dataset.tile = sig;
     img.dataset.details = details;
     img.width = img.height = this.#tile;
     img.alt = '';
-    img.style.gridArea = this.#gridArea(x, y);
+    img.style.gridArea = this.#gridArea(n);
     img.src = `${this.#tileBase}${sig}.avif`;
-    this.#placed.set(this.#gridArea(x, y), img);
+    this.#placed.set(n, img);
     return img;
   }
 
@@ -443,12 +392,10 @@ class IconMap extends HTMLElement {
    * Returns false if the site is not where the search said (the map has since changed).
    */
   async show(result) {
-    const [x, y] = this.#place(result.idx);
-    const [column, row] = [x + this.#left, y + this.#top];
-    if (column < 0 || column >= this.#cols || row < 0 || row >= this.#rows) return false;
-    let img = this.#placed.get(this.#gridArea(x, y));
+    if (!(result.idx >= 0 && result.idx < this.#count)) return false;
+    let img = this.#placed.get(result.idx);
     if (!img) {
-      img = this.#createTile(x, y, result.sig, result.dsig);
+      img = this.#createTile(result.idx, result.sig, result.dsig);
       this.append(img);
     }
     await this.#addAreas(img);
@@ -562,12 +509,16 @@ class SiteSearch extends HTMLElement {
   /** The box was emptied: the address no longer names a site. */
   #forget() {
     this.#status.value = '';
+    history.scrollRestoration = 'auto';
     if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   }
 
   /** A link such as /#example.com opens on that site with the box filled in. */
   async #fromHash() {
     const domain = decodeURIComponent(location.hash.slice(1)).trim().toLowerCase();
+    // The address says where to scroll; on a reload the browser would otherwise put the
+    // page back where it was, after we have moved it to the site.
+    history.scrollRestoration = domain ? 'manual' : 'auto';
     if (!domain || domain === this.#input.value) return;
     this.#input.value = domain;
     const match = (await this.#search(domain)).find((result) => result.domain === domain);

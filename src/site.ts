@@ -7,7 +7,6 @@ import {
   SSR_TILES,
   TILE_SIZE,
 } from './constants';
-import { arc, arcBounds } from './layout';
 import { PHASES, runPhases, span, type Phase } from './phases';
 import { iconPng } from './tiles';
 import type { Env, MapInfo, RunInfo, RunRecord, Snapshot, TileRef } from './types';
@@ -22,7 +21,7 @@ const MAP_PATH = '/new';
  * Part of the script and stylesheet addresses. Raise it when a page's HTML only works
  * with the new script or styles, so a browser never pairs it with older copies it holds.
  */
-const ASSETS_VERSION = 4;
+const ASSETS_VERSION = 5;
 
 const HTML = { 'content-type': 'text/html; charset=utf-8' };
 /**
@@ -118,14 +117,12 @@ ${body}
 </html>`;
 }
 
-function tileImg(env: Env, tile: TileRef, left: number, top: number): string {
-  const [x, y] = arc(tile.idx);
+function tileImg(env: Env, tile: TileRef): string {
   const attributes = [
     `src="${esc(tileUrl(env, tile.sig, 'avif'))}"`,
     `data-tile="${esc(tile.sig)}"`,
     `data-details="${esc(tile.dsig)}"`,
     `width="${TILE_SIZE}" height="${TILE_SIZE}"`,
-    `style="grid-area:${y + top + 1}/${x + left + 1}"`,
     `alt="${tile.n} site icons, tile ${tile.idx + 1}"`,
   ];
   if (tile.idx >= EAGER_TILES) attributes.push('loading="lazy"');
@@ -143,16 +140,12 @@ function mapPage(env: Env, map: MapInfo): string {
 <p>The first crawl has not been published yet. <a href="/stats">Follow its progress</a>.</p></main>`,
     );
   }
-  // Only the rows and columns that hold tiles: the outer arc is rarely full.
-  const { left, top, cols, rows } = arcBounds(map.tiles.length);
+  // Tiles are listed in rank order and flow left to right, top to bottom, as many across
+  // as the window is wide; the page script adds the rest as they scroll into view.
   const images = map.tiles
     .slice(0, SSR_TILES)
-    .map((tile) => tileImg(env, tile, left, top))
+    .map((tile) => tileImg(env, tile))
     .join('\n');
-  // The map grows sideways and downward from the tile at its top centre, so start with
-  // that tile in the middle of the window's width. Inline and before first paint: no
-  // flash of the top-left corner.
-  const centre = `<script>scrollTo(${left * TILE_SIZE + TILE_SIZE / 2}-innerWidth/2,0)</script>`;
   const body = `<h1 class="visually-hidden">Favorite Icons of Internet</h1>
 <site-search hidden>
 <form role="search">
@@ -163,12 +156,11 @@ function mapPage(env: Env, map: MapInfo): string {
 <output class="visually-hidden" aria-live="polite"></output>
 </form>
 </site-search>
-<icon-map grid="${GRID_SIZE}" icon="${ICON_SIZE}" border="${BORDER_SIZE}" tiles="${map.tiles.length}" crawl="${map.run}" layout="arc"
+<icon-map grid="${GRID_SIZE}" icon="${ICON_SIZE}" border="${BORDER_SIZE}" tiles="${map.tiles.length}" crawl="${map.run}"
   ${map.tiles.length > SSR_TILES ? 'manifest="/map.json"' : ''} tile-base="${esc(env.TILE_BASE_URL.replace(/\/$/, ''))}/tiles/" details-base="${esc(env.TILE_BASE_URL.replace(/\/$/, ''))}/details/"
-  style="--cols:${cols};--rows:${rows};--left:${left};--top:${top};--tile:${TILE_SIZE}px">
+  style="--tile:${TILE_SIZE}px">
 ${images}
 </icon-map>
-${centre}
 <a class="about" href="/stats">${number(map.icons)} icons · crawled ${date(map.finished_at)}</a>`;
   return layout(
     env,
