@@ -7,6 +7,10 @@ export interface Env {
   CRAWL_LIMIT: string;
   CRUX_LIST_URL: string;
   SITE_HOSTNAME: string;
+  /** The site's Cloudflare zone, whose edge cache holds the map page. */
+  ZONE_ID?: string;
+  /** Secret: an API token that may purge that zone's cache. Without it nothing is purged. */
+  CACHE_PURGE_TOKEN?: string;
   TILE_BASE_URL: string;
   /** Secret shared with the StartupAPI Worker; proves a request came through it. */
   ORIGIN_SECRET?: string;

@@ -21,6 +21,8 @@ const MAP_PATH = '/new';
 const HTML = { 'content-type': 'text/html; charset=utf-8' };
 /** Pages change once a month; a short edge cache keeps almost all traffic off the Durable Object. */
 const PAGE_CACHE = 'public, max-age=60, s-maxage=300';
+/** Carries a response's own cache-control through the edge cache; see cached(). */
+const OWN_CACHE_CONTROL = 'x-own-cache-control';
 
 function esc(value: unknown): string {
   return String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -105,7 +107,7 @@ function mapPage(env: Env, map: MapInfo): string {
 <output class="visually-hidden" aria-live="polite"></output>
 </form>
 </site-search>
-<icon-map grid="${GRID_SIZE}" icon="${ICON_SIZE}" border="${BORDER_SIZE}" tiles="${map.tiles.length}"
+<icon-map grid="${GRID_SIZE}" icon="${ICON_SIZE}" border="${BORDER_SIZE}" tiles="${map.tiles.length}" crawl="${map.run}"
   ${map.tiles.length > SSR_TILES ? 'manifest="/map.json"' : ''} tile-base="${esc(env.TILE_BASE_URL.replace(/\/$/, ''))}/tiles/" details-base="${esc(env.TILE_BASE_URL.replace(/\/$/, ''))}/details/"
   style="--side:${side};--tile:${TILE_SIZE}px">
 ${images}
@@ -295,6 +297,36 @@ export async function publishPage(env: Env): Promise<void> {
       { httpMetadata: { contentType: 'application/json', cacheControl: PAGE_CACHE } },
     ),
   ]);
+  await purgeEdge(env, ['/', MAP_PATH, '/map.json', '/og_image.jpg']);
+}
+
+/**
+ * Removes pages from the edge cache everywhere, so a newly published map is seen at once.
+ * (The Worker's own cache.delete() only reaches the data centre it runs in.) Returns
+ * whether Cloudflare accepted the purge; without a token it does nothing.
+ */
+async function purgeEdge(env: Env, paths: string[]): Promise<boolean> {
+  if (!env.CACHE_PURGE_TOKEN || !env.ZONE_ID) return false;
+  const files = [...new Set(paths)].map((path) => `https://${env.SITE_HOSTNAME}${path}`);
+  try {
+    const response = await fetch(
+      `https://api.cloudflare.com/client/v4/zones/${env.ZONE_ID}/purge_cache`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${env.CACHE_PURGE_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ files }),
+      },
+    );
+    if (!response.ok) console.error('edge purge refused', response.status, await response.text());
+    else console.log('edge purge accepted', files.join(' '));
+    return response.ok;
+  } catch (error) {
+    console.error('edge purge failed', String(error));
+    return false;
+  }
 }
 
 async function serveObject(env: Env, key: string): Promise<Response> {
@@ -319,9 +351,23 @@ async function cached(
   const cache = caches.default;
   const key = new Request(cacheUrl, { method: 'GET' });
   const hit = await cache.match(key);
-  if (hit) return hit;
+  if (hit) {
+    // The zone's "Browser Cache TTL" setting rewrites max-age on what the edge cache
+    // returns (to 4 hours, as it stands), which left browsers showing an old map long
+    // after a crawl. Send the header the page was stored with instead.
+    const own = hit.headers.get(OWN_CACHE_CONTROL);
+    if (!own) return hit;
+    const response = new Response(hit.body, hit);
+    response.headers.set('cache-control', own);
+    response.headers.delete(OWN_CACHE_CONTROL);
+    return response;
+  }
   const response = await produce();
-  if (response.ok) ctx.waitUntil(cache.put(key, response.clone()));
+  if (response.ok) {
+    const stored = new Response(response.clone().body, response);
+    stored.headers.set(OWN_CACHE_CONTROL, response.headers.get('cache-control') ?? '');
+    ctx.waitUntil(cache.put(key, stored));
+  }
   return response;
 }
 
@@ -437,7 +483,9 @@ export async function handleRequest(
   if (url.pathname === '/api/search') {
     const query = (url.searchParams.get('q') ?? '').trim().toLowerCase().slice(0, 100);
     if (!query) return Response.json([]);
-    return cached(`${here}?q=${encodeURIComponent(query)}`, ctx, async () =>
+    // The page names the crawl it shows, so a new map never reads answers cached for an old one.
+    const crawl = /^\d{1,9}$/.exec(url.searchParams.get('crawl') ?? '')?.[0] ?? '';
+    return cached(`${here}?q=${encodeURIComponent(query)}&crawl=${crawl}`, ctx, async () =>
       Response.json(await catalog.search(query), { headers: { 'cache-control': PAGE_CACHE } }),
     );
   }
