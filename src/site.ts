@@ -21,6 +21,8 @@ const MAP_PATH = '/new';
 const HTML = { 'content-type': 'text/html; charset=utf-8' };
 /** Pages change once a month; a short edge cache keeps almost all traffic off the Durable Object. */
 const PAGE_CACHE = 'public, max-age=60, s-maxage=300';
+/** Carries a response's own cache-control through the edge cache; see cached(). */
+const OWN_CACHE_CONTROL = 'x-own-cache-control';
 
 function esc(value: unknown): string {
   return String(value).replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
@@ -311,9 +313,23 @@ async function cached(
   const cache = caches.default;
   const key = new Request(cacheUrl, { method: 'GET' });
   const hit = await cache.match(key);
-  if (hit) return hit;
+  if (hit) {
+    // The zone's "Browser Cache TTL" setting rewrites max-age on what the edge cache
+    // returns (to 4 hours, as it stands), which left browsers showing an old map long
+    // after a crawl. Send the header the page was stored with instead.
+    const own = hit.headers.get(OWN_CACHE_CONTROL);
+    if (!own) return hit;
+    const response = new Response(hit.body, hit);
+    response.headers.set('cache-control', own);
+    response.headers.delete(OWN_CACHE_CONTROL);
+    return response;
+  }
   const response = await produce();
-  if (response.ok) ctx.waitUntil(cache.put(key, response.clone()));
+  if (response.ok) {
+    const stored = new Response(response.clone().body, response);
+    stored.headers.set(OWN_CACHE_CONTROL, response.headers.get('cache-control') ?? '');
+    ctx.waitUntil(cache.put(key, stored));
+  }
   return response;
 }
 
