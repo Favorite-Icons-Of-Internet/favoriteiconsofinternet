@@ -23,7 +23,15 @@
         // One message already carries a whole batch of origins (or one tile).
         "max_batch_size": 1,
         "max_concurrency": 50,
-        "max_retries": 2
+        "max_retries": 2,
+        // A message that still fails goes here instead of being dropped.
+        "dead_letter_queue": "favoriteiconsofinternet-lost"
+      },
+      {
+        // Lost lists of sites are cut in three and sent back to the work queue.
+        "queue": "favoriteiconsofinternet-lost",
+        "max_batch_size": 10,
+        "max_retries": 5
       }
     ]
   },

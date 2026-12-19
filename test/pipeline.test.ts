@@ -458,3 +458,62 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   // The marker is gone, so the next crawl keeps everyone where they are.
   expect(check(await line(await crawl(queued)), migrated)).toEqual([]);
 }, 60_000);
+
+it('cuts a lost list of sites in three, and fails a site that is lost alone', async () => {
+  sites = new Map();
+  for (let n = 0; n < 50; n++) sites.set(`lost${n}.test`, { rank: 1000, fill: colour(n) });
+  const catalog = testEnv.CATALOG.getByName('catalog');
+  await catalog.startRun(5000);
+  // Read the list, then take the crawl message as if the queue had given up on it.
+  const deliver = (queue: string, body: WorkMessage) =>
+    worker.queue(
+      {
+        queue,
+        messages: [
+          {
+            body,
+            ack() {},
+            retry() {
+              throw new Error('retried');
+            },
+          },
+        ],
+      } as any,
+      testEnv,
+    );
+  await deliver('favoriteiconsofinternet-work', queued.shift()!);
+  const whole = queued.shift()!;
+  if (whole.type !== 'crawl') throw new Error('expected a crawl message');
+  expect(whole.targets.length).toBe(50);
+  expect(queued).toEqual([]);
+
+  await deliver('favoriteiconsofinternet-lost', whole);
+  const sizes = queued.map((m) => (m.type === 'crawl' ? m.targets.length : -1));
+  expect(sizes).toEqual([17, 17, 16]);
+  expect(queued.flatMap((m) => (m.type === 'crawl' ? m.targets : []))).toEqual(whole.targets);
+
+  // Two of the three get through; the third keeps being lost until one site is left.
+  let stuck = queued.pop()!;
+  for (const expected of [
+    [6, 6, 4],
+    [2, 2],
+    [1, 1],
+  ]) {
+    await deliver('favoriteiconsofinternet-lost', stuck);
+    const parts = queued.splice(-expected.length);
+    expect(parts.map((m) => (m.type === 'crawl' ? m.targets.length : -1))).toEqual(expected);
+    stuck = parts.pop()!;
+    queued.push(...parts);
+  }
+  if (stuck.type !== 'crawl') throw new Error('expected a crawl message');
+  expect((await catalog.snapshot()).run).toMatchObject({ state: 'crawling', processed: 0 });
+  await deliver('favoriteiconsofinternet-lost', stuck);
+  expect((await catalog.snapshot()).run).toMatchObject({ processed: 1, failed: 1 });
+
+  await drain(queued);
+  await drain(queued);
+  const run = (await catalog.snapshot()).run!;
+  expect(run).toMatchObject({ state: 'published', processed: 50, failed: 1, note: null });
+  const site = (await catalog.getSite(stuck.targets[0].domain)) as SiteInfo | null;
+  expect(site?.history ?? []).toEqual([]);
+});

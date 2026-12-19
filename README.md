@@ -107,6 +107,7 @@ in `startup-api/`, which stands in front of it and handles login.
 npm install
 npx wrangler r2 bucket create favoriteiconsofinternet
 npx wrangler queues create favoriteiconsofinternet-work
+npx wrangler queues create favoriteiconsofinternet-lost
 npx wrangler secret put ORIGIN_SECRET   # any long random string
 npm run deploy
 
@@ -164,7 +165,9 @@ Designed so that a million sites fit inside the $5/month Workers Paid plan:
 
 - Crawling runs in stateless queue consumers, which bill CPU time, not the time spent
   waiting on other sites. The Durable Object only takes short batched reads and writes.
-- 50 sites travel in each queue message (queues bill per message).
+- 50 sites travel in each queue message (queues bill per message). A message the queue
+  gives up on (the Worker ran out of memory, say) lands in a second queue, is cut into
+  three smaller lists and tried again; a site that still fails alone is recorded as failed.
 - Icons are stored once per distinct image; tiles once per distinct contents.
 - The map page, tile list, tiles and popover details are static files in R2, cached at
   the edge: visitors cost no Durable Object requests unless they search.

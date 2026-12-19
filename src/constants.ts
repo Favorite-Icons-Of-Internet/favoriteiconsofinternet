@@ -11,6 +11,10 @@ export const ICON_BYTES = ICON_SIZE * ICON_SIZE * 4;
 
 /** Queue messages are billed per message, so each one carries a batch of origins. */
 export const ORIGINS_PER_MESSAGE = 50;
+/** Where the queue puts a message it has given up on; see wrangler.jsonc. */
+export const LOST_QUEUE = 'favoriteiconsofinternet-lost';
+/** A lost list of sites is cut into this many smaller lists and tried again. */
+export const LOST_SPLIT = 3;
 /** Workers allow six simultaneous outbound connections per invocation. */
 export const FETCH_CONCURRENCY = 6;
 export const FETCH_TIMEOUT_MS = 10_000;
