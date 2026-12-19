@@ -13,19 +13,27 @@ import {
   TILE_SIZE,
 } from './constants';
 import { mapConcurrent } from './concurrent';
+import type { Timing } from './timing';
 import type { Env, TileEntry } from './types';
 
 let avifReady: Promise<unknown> | undefined;
 
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 
-async function loadIcons(env: Env, keys: (string | null)[]): Promise<(Uint8Array | null)[]> {
-  return mapConcurrent(keys, FETCH_CONCURRENCY, async (key) => {
-    if (!key) return null;
+async function loadIcons(
+  env: Env,
+  keys: (string | null)[],
+  timing?: Timing,
+): Promise<(Uint8Array | null)[]> {
+  const read = async (key: string) => {
     const object = await env.BUCKET.get(`icons/${key}`);
     if (!object) return null;
     const bytes = new Uint8Array(await object.arrayBuffer());
     return bytes.byteLength === ICON_BYTES ? bytes : null;
+  };
+  return mapConcurrent(keys, FETCH_CONCURRENCY, async (key) => {
+    if (!key) return null;
+    return timing ? timing.step('icon_read', () => read(key)) : read(key);
   });
 }
 
@@ -52,10 +60,16 @@ export async function renderTile(
   env: Env,
   sig: string,
   entries: (TileEntry | null)[],
+  timing?: Timing,
 ): Promise<void> {
-  const icons = await loadIcons(
-    env,
-    entries.map((entry) => entry?.[1] ?? null),
+  const time = <T>(name: string, work: () => Promise<T>) =>
+    timing ? timing.step(name, work) : work();
+  const icons = await time('icons', () =>
+    loadIcons(
+      env,
+      entries.map((entry) => entry?.[1] ?? null),
+      timing,
+    ),
   );
   const canvas = new Uint8ClampedArray(TILE_SIZE * TILE_SIZE * 4);
   icons.forEach((icon, index) => {
@@ -65,24 +79,28 @@ export async function renderTile(
     blit(canvas, TILE_SIZE, icon, left, top);
   });
   avifReady ??= initAvif(avifWasm);
-  await avifReady;
-  const avif = await encodeAvif({ data: canvas, width: TILE_SIZE, height: TILE_SIZE } as any, {
-    quality: 60,
-    qualityAlpha: 70,
-    speed: 8,
+  const avif = await time('encode', async () => {
+    await avifReady;
+    return encodeAvif({ data: canvas, width: TILE_SIZE, height: TILE_SIZE } as any, {
+      quality: 60,
+      qualityAlpha: 70,
+      speed: 8,
+    });
   });
-  await Promise.all([
-    env.BUCKET.put(`tiles/${sig}.avif`, avif, {
-      httpMetadata: { contentType: 'image/avif', cacheControl: IMMUTABLE },
-    }),
-    env.BUCKET.put(
-      `tiles/${sig}.json`,
-      JSON.stringify(entries.map((entry) => entry?.[0] ?? null)),
-      {
-        httpMetadata: { contentType: 'application/json', cacheControl: IMMUTABLE },
-      },
-    ),
-  ]);
+  await time('write', () =>
+    Promise.all([
+      env.BUCKET.put(`tiles/${sig}.avif`, avif, {
+        httpMetadata: { contentType: 'image/avif', cacheControl: IMMUTABLE },
+      }),
+      env.BUCKET.put(
+        `tiles/${sig}.json`,
+        JSON.stringify(entries.map((entry) => entry?.[0] ?? null)),
+        {
+          httpMetadata: { contentType: 'application/json', cacheControl: IMMUTABLE },
+        },
+      ),
+    ]),
+  );
 }
 
 /** A stored icon as a PNG, for showing a site's past icons individually. */

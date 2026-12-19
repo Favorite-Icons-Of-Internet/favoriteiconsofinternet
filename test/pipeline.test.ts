@@ -85,6 +85,8 @@ async function drain(queued: WorkMessage[]): Promise<void> {
     if (body) {
       const message = {
         body,
+        timestamp: new Date(),
+        attempts: 1,
         ack() {},
         retry() {
           throw new Error(`message ${body.type} failed`);
@@ -475,6 +477,8 @@ it('cuts a lost list of sites in three, and fails a site that is lost alone', as
         messages: [
           {
             body,
+            timestamp: new Date(Date.now() - 1500),
+            attempts: 1,
             ack() {},
             retry() {
               throw new Error('retried');
@@ -513,8 +517,26 @@ it('cuts a lost list of sites in three, and fails a site that is lost alone', as
   await deliver('favoriteiconsofinternet-lost', stuck);
   expect((await catalog.snapshot()).run).toMatchObject({ processed: 1, failed: 1 });
 
+  // Each job writes one line saying where its time went.
+  const logged = vi.spyOn(console, 'log');
+  await deliver('favoriteiconsofinternet-work', queued.shift()!);
+  const job = JSON.parse(String(logged.mock.calls.at(-1)![0]));
+  expect(job).toMatchObject({ event: 'job', type: 'crawl', size: 17, attempt: 1 });
+  expect(job.queued_ms).toBeGreaterThanOrEqual(1500);
+  expect(Object.keys(job.steps).sort()).toEqual(
+    ['filter', 'icon', 'page', 'save', 'site', 'sites', 'states'].sort(),
+  );
+  expect(job.steps.site.n).toBe(17);
+
   await drain(queued);
   await drain(queued);
+  const tileJob = logged.mock.calls
+    .map(([line]) => JSON.parse(String(line)))
+    .find((line) => line.event === 'job' && line.type === 'tile');
+  expect(Object.keys(tileJob.steps).sort()).toEqual(
+    ['done', 'encode', 'icon_read', 'icons', 'write'].sort(),
+  );
+  expect(tileJob.steps.icon_read.n).toBe(49);
   const run = (await catalog.snapshot()).run!;
   expect(run).toMatchObject({ state: 'published', processed: 50, failed: 1, note: null });
   const site = (await catalog.getSite(stuck.targets[0].domain)) as SiteInfo | null;
