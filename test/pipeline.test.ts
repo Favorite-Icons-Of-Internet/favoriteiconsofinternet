@@ -13,6 +13,10 @@ interface FakeSite {
   fill?: string;
   title?: string;
   down?: boolean;
+  /** Labels itself adult with a rating meta tag. */
+  rated?: boolean;
+  /** Refused by the family DNS filter. */
+  blocked?: boolean;
 }
 
 let sites: Map<string, FakeSite>;
@@ -38,8 +42,14 @@ async function fakeFetch(input: RequestInfo | URL): Promise<Response> {
     const rows = [...sites].map(([host, site]) => `https://${host},${site.rank}`);
     return new Response(await gzip(['origin,rank', ...rows].join('\n')));
   }
+  if (url.host === 'family.cloudflare-dns.com') {
+    const name = url.searchParams.get('name')!;
+    const data = sites.get(name)?.blocked ? '0.0.0.0' : '192.0.2.1';
+    return Response.json({ Status: 0, Answer: [{ name, type: 1, TTL: 60, data }] });
+  }
   const site = sites.get(url.host);
   if (!site || site.down) throw new TypeError('fetch failed');
+  if (site.blocked) throw new Error(`${url.host} is filtered and must not be fetched`);
   const respond = (body: string, type: string, status = 200) => {
     const response = new Response(body, { status, headers: { 'content-type': type } });
     Object.defineProperty(response, 'url', { value: url.href });
@@ -48,11 +58,14 @@ async function fakeFetch(input: RequestInfo | URL): Promise<Response> {
   if (url.pathname === '/') {
     return respond(
       `<!doctype html><html><head><title> ${site.title ?? url.host} &amp; friends </title>
+       ${site.rated ? '<meta name="RATING" content="RTA-5042-1996-1400-1577-RTA">' : ''}
        ${site.fill ? '<meta property="og:image" content="/social.png">' : ''}
        ${site.fill ? '<link rel="icon" href="/icon.svg">' : ''}</head><body><p>Hello</p></body></html>`,
       'text/html',
     );
   }
+  if (url.pathname === '/icon.svg' && site.rated)
+    throw new Error(`${url.host} is labelled adult; its icon must not be fetched`);
   if (url.pathname === '/icon.svg' && site.fill)
     return respond(iconSvg(site.fill), 'image/svg+xml');
   return respond('Not found', 'text/html', 404);
@@ -125,6 +138,8 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   sites.set('www.top0.test', { rank: 1000, fill: '#123456' }); // same domain as top0.test
   sites.set('noicon.test', { rank: 1000 });
   sites.set('down.test', { rank: 1000, fill: '#000000', down: true });
+  sites.set('adult-dns.test', { rank: 1000, fill: '#ff00ff', blocked: true });
+  sites.set('adult-label.test', { rank: 1000, fill: '#ff00aa', rated: true });
   sites.get('top5.test')!.fill = '#00aa00';
   sites.get('top6.test')!.fill = '#0000cc';
 
@@ -132,7 +147,22 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   const first = await crawl(queued);
   const catalog = testEnv.CATALOG.getByName('catalog');
   let snapshot = await catalog.snapshot();
-  expect(snapshot.run).toMatchObject({ total: 232, processed: 232, updated: 230, failed: 2 });
+  expect(snapshot.run).toMatchObject({
+    total: 234,
+    processed: 234,
+    updated: 230,
+    failed: 2,
+    filtered: 2,
+  });
+  // Adult sites are left out, by the DNS filter or by their own label, and counted.
+  expect(snapshot.published?.stats?.filtered).toEqual(
+    expect.arrayContaining([
+      { reason: "refused by Cloudflare's family DNS filter", count: 1 },
+      { reason: 'labelled adult by its own page', count: 1 },
+    ]),
+  );
+  expect(await catalog.getSite('adult-dns.test')).toMatchObject({ title: null, history: [] });
+  expect(await catalog.getSite('adult-label.test')).toMatchObject({ title: null, history: [] });
   expect(snapshot.published?.stats?.top_errors).toEqual(
     expect.arrayContaining([
       { error: 'HTTP 404', count: 1 },
@@ -167,7 +197,13 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   expect(puts.mock.calls.filter(([key]) => key.startsWith('tiles/'))).toHaveLength(0);
   expect(puts.mock.calls.filter(([key]) => key.startsWith('icons/'))).toHaveLength(0);
   snapshot = await catalog.snapshot();
-  expect(snapshot.run).toMatchObject({ processed: 232, updated: 0, unchanged: 230, failed: 2 });
+  expect(snapshot.run).toMatchObject({
+    processed: 234,
+    updated: 0,
+    unchanged: 230,
+    failed: 2,
+    filtered: 2,
+  });
 
   // ---- Third crawl: a redesign, a re-encode, a departure and an arrival ----
   const where = (host: string) => {
@@ -324,4 +360,17 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   // Within a bucket sites are mixed, not grouped by colour or name.
   const firstTile = now[0].map((host) => host.replace(/^www\./, ''));
   expect(firstTile).not.toEqual([...firstTile].sort());
+
+  // ---- A site already on the map starts labelling itself adult ----
+  const gone = (await catalog.getSite('top9.test')) as SiteInfo;
+  expect(await testEnv.BUCKET.head(`icons/${gone.history[0].icon}`)).not.toBeNull();
+  sites.get('top9.test')!.rated = true;
+  const cleaned = await crawl(queued);
+  expect(cleaned.icons).toBe(again.icons - 1);
+  expect((await placed(cleaned)).flat()).not.toContain('top9.test');
+  // Nothing of it is kept: no title, no history, and its icon file is deleted.
+  expect(await catalog.getSite('top9.test')).toEqual({ title: null, preview: null, history: [] });
+  expect(await testEnv.BUCKET.head(`icons/${gone.history[0].icon}`)).toBeNull();
+  expect(await (await get('/api/search?q=top9.test')).json()).toEqual([]);
+  expect(await (await get('/stats')).text()).toContain('Adult sites left off the map');
 });

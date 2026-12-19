@@ -1,7 +1,9 @@
 import {
   FAILURE_RETRY_SECONDS,
+  FAMILY_DNS_URL,
   FETCH_CONCURRENCY,
   FETCH_TIMEOUT_MS,
+  FILTER_REASONS,
   MAX_FAILURES,
   MAX_ICON_BYTES,
   USER_AGENT,
@@ -44,16 +46,40 @@ function describe(error: unknown): string {
 }
 
 /** Finds, downloads and normalises one site's icon, and notes its title and preview image. */
+/**
+ * Whether Cloudflare's family resolver refuses the site's host. Any trouble asking counts
+ * as "no": the page's own rating label is checked afterwards.
+ */
+async function refusedByFamilyDns(origin: string): Promise<boolean> {
+  try {
+    const host = new URL(origin).hostname;
+    const response = await fetch(`${FAMILY_DNS_URL}?name=${encodeURIComponent(host)}&type=A`, {
+      headers: { accept: 'application/dns-json' },
+      signal: AbortSignal.timeout(5000),
+    });
+    if (!response.ok) return false;
+    const { Answer } = (await response.json()) as { Answer?: { type: number; data: string }[] };
+    return (Answer ?? []).some((answer) => answer.type === 1 && answer.data === '0.0.0.0');
+  } catch {
+    return false;
+  }
+}
+
 export async function crawlOrigin(
   env: Env,
   target: Target,
   prev: PrevState | undefined,
 ): Promise<CrawlResult> {
+  // Adult sites are not crawled at all.
+  if (await refusedByFamilyDns(target.origin))
+    return { ...target, status: 'filtered', error: FILTER_REASONS.dns };
   if (prev && prev.fail_count >= MAX_FAILURES && prev.checked_at) {
     if (Date.now() / 1000 - prev.checked_at < FAILURE_RETRY_SECONDS)
       return { ...target, status: 'skipped' };
   }
-  const { candidates, pageStatus, page } = await discoverIcons(target.origin);
+  const { candidates, pageStatus, page, adult } = await discoverIcons(target.origin);
+  // A site that labels itself adult: its icon is not fetched.
+  if (adult) return { ...target, status: 'filtered', error: FILTER_REASONS.rating };
   return { ...(await fetchIcon(env, target, prev, candidates, pageStatus)), page };
 }
 
