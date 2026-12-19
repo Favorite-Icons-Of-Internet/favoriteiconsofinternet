@@ -224,6 +224,7 @@ ${message ? `<p class="note" role="status">${esc(message)}</p>` : ''}
 ${LIMITS.map((limit) => `<option value="${limit}"${limit === preferred ? ' selected' : ''}>Top ${number(limit)}</option>`).join('')}
 </select></label>
 <label class="check"><input type="checkbox" name="force" value="1"> Abandon a crawl already in progress</label>
+<label class="check"><input type="checkbox" name="relayout" value="1"> Give every site a new place on the map (all tiles are drawn again)</label>
 <button>Start crawl</button>
 </form>
 <h2>Map page</h2>
@@ -364,7 +365,11 @@ async function handleAdmin(request: Request, env: Env, url: URL): Promise<Respon
     const limit = Number(form.get('limit') ?? env.CRAWL_LIMIT);
     if (!Number.isInteger(limit) || limit < 1) return back('limit');
     const before = (await catalog.snapshot()).run?.id;
-    const run = await catalog.startRun(limit, form.get('force') !== null);
+    const run = await catalog.startRun(
+      limit,
+      form.get('force') !== null,
+      form.get('relayout') !== null,
+    );
     return back(run.id === before ? 'busy' : 'started');
   }
   if (url.pathname === '/admin/page') {

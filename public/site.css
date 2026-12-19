@@ -31,8 +31,7 @@ icon-map {
   display: grid;
   grid-template-columns: repeat(var(--side), var(--tile));
   grid-template-rows: repeat(var(--side), var(--tile));
-  /* Room on every side, so even a site at the edge of the map can be brought to the centre. */
-  padding: 50vh 50vw;
+  position: relative;
   font-size: 0;
   line-height: 0;
 }
@@ -77,10 +76,27 @@ site-search input {
   text-decoration: none;
 }
 
+/* Marks the icon the popover describes; the popover is anchored to it. */
+.icon-anchor {
+  position: absolute;
+  border-radius: 3px;
+  outline: 2px solid #fff;
+  box-shadow: 0 0 0 4px rgb(0 0 0 / 0.6);
+  pointer-events: none;
+  anchor-name: --shown-icon;
+}
+
 .icon-popover {
   position: fixed;
-  inset: unset;
-  margin: 0;
+  position-anchor: --shown-icon;
+  /* Below the icon and centred on it; if that does not fit, above, then to a side. */
+  position-area: bottom;
+  position-try-fallbacks: flip-block, right, left;
+  inset: auto;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  margin: 8px;
+  overflow: auto;
   padding: 0.75rem 1rem;
   border: 0;
   border-radius: 4px;

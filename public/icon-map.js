@@ -55,6 +55,7 @@ class IconMap extends HTMLElement {
   #tileBase;
   #detailsBase;
   #popover;
+  #anchor; // sits over the icon the popover describes
   #shown = null; // the <area> the popover describes
   #dismissed = null; // an <area> the reader just closed the popover on
   #details = new Map(); // details file name → promise of its contents
@@ -71,6 +72,12 @@ class IconMap extends HTMLElement {
     this.#radius = (Number(getComputedStyle(this).getPropertyValue('--side')) - 1) / 2;
     this.#tileBase = this.getAttribute('tile-base') || '/tiles/';
     this.#detailsBase = this.getAttribute('details-base') || '/details/';
+
+    this.#anchor = document.createElement('span');
+    this.#anchor.className = 'icon-anchor';
+    this.#anchor.hidden = true;
+    this.#anchor.style.width = this.#anchor.style.height = `${this.#icon}px`;
+    this.append(this.#anchor);
 
     this.#popover = document.createElement('div');
     this.#popover.className = 'icon-popover';
@@ -99,7 +106,9 @@ class IconMap extends HTMLElement {
       this.#popover.hidePopover();
     });
     this.#popover.addEventListener('toggle', (event) => {
-      if (event.newState === 'closed') this.#shown = null;
+      if (event.newState !== 'closed') return;
+      this.#shown = null;
+      this.#anchor.hidden = true;
     });
 
     if (this.hasAttribute('manifest')) this.#virtualise();
@@ -194,11 +203,12 @@ class IconMap extends HTMLElement {
 
     this.#popover.replaceChildren(current);
     this.#shown = area;
+    // The popover is placed by CSS anchor positioning, against this marker over the icon.
+    this.#anchor.style.left = `${img.offsetLeft + left}px`;
+    this.#anchor.style.top = `${img.offsetTop + top}px`;
+    this.#anchor.hidden = false;
     this.#popover.showPopover();
-    const rect = img.getBoundingClientRect();
-    const iconRect = new DOMRect(rect.left + left, rect.top + top, this.#icon, this.#icon);
-    this.#place(iconRect);
-    this.#showDetails(area, img, iconRect);
+    this.#showDetails(area, img);
   }
 
   /**
@@ -206,7 +216,7 @@ class IconMap extends HTMLElement {
    * They come from one static file per tile, fetched the first time one of its icons is
    * opened.
    */
-  async #showDetails(area, img, iconRect) {
+  async #showDetails(area, img) {
     const file = img.dataset.details;
     if (!file) return;
     // A short pause, so sweeping the pointer across the map does not fetch every tile's file.
@@ -232,7 +242,6 @@ class IconMap extends HTMLElement {
       })),
     };
     if (this.#shown !== area || !site) return;
-    const place = () => this.#shown === area && this.#place(iconRect);
 
     if (site.title) {
       const title = document.createElement('p');
@@ -246,11 +255,7 @@ class IconMap extends HTMLElement {
       preview.className = 'preview';
       preview.alt = '';
       preview.referrerPolicy = 'no-referrer';
-      preview.addEventListener('load', place);
-      preview.addEventListener('error', () => {
-        preview.remove();
-        place();
-      });
+      preview.addEventListener('error', () => preview.remove());
       preview.src = site.preview;
       this.#popover.append(preview);
     }
@@ -275,25 +280,6 @@ class IconMap extends HTMLElement {
       }
       this.#popover.append(list);
     }
-    place();
-  }
-
-  /** Puts the popover beside the icon: below, above, right or left, whichever fits first. */
-  #place(icon) {
-    const gap = 6;
-    const { width, height } = this.#popover.getBoundingClientRect();
-    const centreX = icon.left + icon.width / 2 - width / 2;
-    const centreY = icon.top + icon.height / 2 - height / 2;
-    const options = [
-      { fits: icon.bottom + gap + height <= innerHeight, left: centreX, top: icon.bottom + gap },
-      { fits: icon.top - gap - height >= 0, left: centreX, top: icon.top - gap - height },
-      { fits: icon.right + gap + width <= innerWidth, left: icon.right + gap, top: centreY },
-      { fits: icon.left - gap - width >= 0, left: icon.left - gap - width, top: centreY },
-    ];
-    const chosen = options.find((option) => option.fits) ?? options[0];
-    const clamp = (value, max) => Math.max(gap, Math.min(value, max - gap));
-    this.#popover.style.left = `${clamp(chosen.left, innerWidth - width)}px`;
-    this.#popover.style.top = `${clamp(chosen.top, innerHeight - height)}px`;
   }
 
   // ---- Tiles beyond the server-rendered centre --------------------------------------
@@ -324,13 +310,7 @@ class IconMap extends HTMLElement {
   }
 
   #fill() {
-    // The grid sits in the middle of the element, inside its padding.
-    const box = this.getBoundingClientRect();
-    const size = (this.#radius * 2 + 1) * this.#tile;
-    const rect = {
-      left: box.left + (box.width - size) / 2,
-      top: box.top + (box.height - size) / 2,
-    };
+    const rect = this.getBoundingClientRect();
     const margin = this.#tile; // one tile beyond each edge of the window
     const first = (edge) => Math.floor((-edge - margin) / this.#tile) - this.#radius;
     const last = (edge, size) => Math.floor((-edge + size + margin) / this.#tile) - this.#radius;
@@ -372,7 +352,8 @@ class IconMap extends HTMLElement {
   // ---- Going to a site --------------------------------------------------------------
 
   /**
-   * Centres a site on the screen and opens its popover. `result` comes from /api/search.
+   * Brings a site as near the centre of the screen as the map's edges allow, and opens its
+   * popover. `result` comes from /api/search.
    * Returns false if the site is not where the search said (the map has since changed).
    */
   async show(result) {
