@@ -31,6 +31,8 @@ icon-map {
   display: grid;
   grid-template-columns: repeat(var(--side), var(--tile));
   grid-template-rows: repeat(var(--side), var(--tile));
+  /* Room on every side, so even a site at the edge of the map can be brought to the centre. */
+  padding: 50vh 50vw;
   font-size: 0;
   line-height: 0;
 }
@@ -40,6 +42,27 @@ icon-map img[data-tile] {
   width: var(--tile);
   height: var(--tile);
   border: 0;
+}
+
+site-search {
+  position: fixed;
+  top: 8px;
+  left: 50%;
+  z-index: 1;
+  width: min(360px, calc(100vw - 16px));
+  translate: -50% 0;
+}
+
+site-search input {
+  width: 100%;
+  padding: 8px 12px;
+  border: 1px solid color-mix(in srgb, FieldText 30%, transparent);
+  border-radius: 8px;
+  background: Field;
+  color: FieldText;
+  font: inherit;
+  font-size: 16px;
+  box-shadow: 0 2px 8px rgb(0 0 0 / 0.25);
 }
 
 .about {

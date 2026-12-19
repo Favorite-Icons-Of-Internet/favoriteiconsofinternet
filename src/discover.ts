@@ -133,11 +133,15 @@ export async function discoverIcons(
       }
       await reader.cancel().catch(() => {});
       let preview: string | null = null;
-      try {
-        const url = new URL(cleanText(previews.og ?? previews.twitter ?? '', 2000) ?? '', base);
-        if ((url.protocol === 'http:' || url.protocol === 'https:') && url.href.length <= 1000)
-          preview = url.href;
-      } catch {}
+      const previewHref = cleanText(previews.og ?? previews.twitter ?? '', 2000);
+      if (previewHref) {
+        try {
+          const url = new URL(previewHref, base);
+          if ((url.protocol === 'http:' || url.protocol === 'https:') && url.href.length <= 1000) {
+            preview = url.href;
+          }
+        } catch {}
+      }
       page = { title: cleanText(title, 200), preview };
       links.sort((a, b) => b.score - a.score);
       for (const link of links.slice(0, 3)) {

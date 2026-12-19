@@ -7,6 +7,9 @@
  * - on maps too big to send as HTML, tiles outside the centre are added as they scroll
  *   into view.
  *
+ * <site-search> is the search box: it suggests sites as you type, then centres the chosen
+ * one, opens its popover and records it in the URL hash, so the link can be shared.
+ *
  * Without JavaScript the centre of the map is still a plain grid of images.
  */
 
@@ -55,7 +58,8 @@ class IconMap extends HTMLElement {
   #dismissed = null; // an <area> the reader just closed the popover on
   #sites = new Map();
   #manifest = null;
-  #placed = new Set();
+  #placed = new Map(); // grid area → <img>
+  #areas = new WeakMap(); // <img> → promise of its links
 
   connectedCallback() {
     this.#grid = Number(this.getAttribute('grid')) || 10;
@@ -74,7 +78,7 @@ class IconMap extends HTMLElement {
     // "load" does not bubble, so listen in the capture phase.
     this.addEventListener('load', (event) => this.#addAreas(event.target), true);
     for (const img of this.querySelectorAll('img[data-tile]')) {
-      this.#placed.add(img.style.gridArea.replace(/\s/g, ''));
+      this.#placed.set(img.style.gridArea.replace(/\s/g, ''), img);
       if (img.complete && img.naturalWidth) this.#addAreas(img);
     }
 
@@ -101,8 +105,14 @@ class IconMap extends HTMLElement {
 
   // ---- Links ------------------------------------------------------------------------
 
-  async #addAreas(img) {
-    if (!(img instanceof HTMLImageElement) || !img.dataset.tile || img.useMap) return;
+  /** Builds a tile's links once; later calls wait for the same work. */
+  #addAreas(img) {
+    if (!(img instanceof HTMLImageElement) || !img.dataset.tile) return Promise.resolve();
+    if (!this.#areas.has(img)) this.#areas.set(img, this.#buildAreas(img));
+    return this.#areas.get(img);
+  }
+
+  async #buildAreas(img) {
     const name = `map-${img.dataset.tile}`;
     img.useMap = `#${name}`;
     let hosts;
@@ -110,6 +120,7 @@ class IconMap extends HTMLElement {
       hosts = await (await fetch(`${this.#tileBase}${img.dataset.tile}.json`)).json();
     } catch {
       img.useMap = '';
+      this.#areas.delete(img);
       return;
     }
     const map = document.createElement('map');
@@ -295,7 +306,13 @@ class IconMap extends HTMLElement {
   }
 
   #fill() {
-    const rect = this.getBoundingClientRect();
+    // The grid sits in the middle of the element, inside its padding.
+    const box = this.getBoundingClientRect();
+    const size = (this.#radius * 2 + 1) * this.#tile;
+    const rect = {
+      left: box.left + (box.width - size) / 2,
+      top: box.top + (box.height - size) / 2,
+    };
     const margin = this.#tile; // one tile beyond each edge of the window
     const first = (edge) => Math.floor((-edge - margin) / this.#tile) - this.#radius;
     const last = (edge, size) => Math.floor((-edge + size + margin) / this.#tile) - this.#radius;
@@ -310,22 +327,142 @@ class IconMap extends HTMLElement {
         x <= Math.min(last(rect.left, innerWidth), this.#radius);
         x++
       ) {
-        const area = `${y + this.#radius + 1}/${x + this.#radius + 1}`;
-        if (this.#placed.has(area)) continue;
-        this.#placed.add(area);
+        if (this.#placed.has(this.#gridArea(x, y))) continue;
         const sig = this.#manifest[spiralIndex(x, y)];
-        if (!sig) continue;
-        const img = document.createElement('img');
-        img.dataset.tile = sig;
-        img.width = img.height = this.#tile;
-        img.alt = '';
-        img.style.gridArea = area;
-        img.src = `${this.#tileBase}${sig}.avif`;
-        fragment.append(img);
+        if (sig) fragment.append(this.#createTile(x, y, sig));
       }
     }
     this.append(fragment);
   }
+
+  #gridArea(x, y) {
+    return `${y + this.#radius + 1}/${x + this.#radius + 1}`;
+  }
+
+  #createTile(x, y, sig) {
+    const img = document.createElement('img');
+    img.dataset.tile = sig;
+    img.width = img.height = this.#tile;
+    img.alt = '';
+    img.style.gridArea = this.#gridArea(x, y);
+    img.src = `${this.#tileBase}${sig}.avif`;
+    this.#placed.set(this.#gridArea(x, y), img);
+    return img;
+  }
+
+  // ---- Going to a site --------------------------------------------------------------
+
+  /**
+   * Centres a site on the screen and opens its popover. `result` comes from /api/search.
+   * Returns false if the site is not where the search said (the map has since changed).
+   */
+  async show(result) {
+    const [x, y] = spiral(result.idx);
+    if (Math.max(Math.abs(x), Math.abs(y)) > this.#radius) return false;
+    let img = this.#placed.get(this.#gridArea(x, y));
+    if (!img) {
+      img = this.#createTile(x, y, result.sig);
+      this.append(img);
+    }
+    await this.#addAreas(img);
+    const area = [...(img.nextElementSibling?.children ?? [])].find(
+      (a) => a.dataset.host === result.host,
+    );
+    if (!area) return false;
+    const rect = img.getBoundingClientRect();
+    const centre = this.#icon / 2;
+    scrollTo({
+      left: scrollX + rect.left + Number(area.dataset.left) + centre - innerWidth / 2,
+      top: scrollY + rect.top + Number(area.dataset.top) + centre - innerHeight / 2,
+      behavior: 'instant',
+    });
+    this.#dismissed = null;
+    // Focus pins the popover, exactly as if the reader had tabbed to the icon.
+    area.focus({ preventScroll: true });
+    if (this.#shown !== area) this.#show(area);
+    return true;
+  }
 }
 
 customElements.define('icon-map', IconMap);
+
+class SiteSearch extends HTMLElement {
+  #input;
+  #options;
+  #status;
+  #results = [];
+  #latest = 0;
+  #timer;
+
+  connectedCallback() {
+    this.#input = this.querySelector('input');
+    this.#options = this.querySelector('datalist');
+    this.#status = this.querySelector('output');
+    this.hidden = false;
+
+    this.#input.addEventListener('input', (event) => {
+      // Picking a suggestion fires "input" without a typed character.
+      const picked = this.#results.find((result) => result.domain === this.#input.value);
+      if (picked && event.inputType !== 'insertText') return this.#go(picked);
+      clearTimeout(this.#timer);
+      this.#timer = setTimeout(() => this.#suggest(), 150);
+    });
+    this.querySelector('form').addEventListener('submit', async (event) => {
+      event.preventDefault();
+      clearTimeout(this.#timer);
+      const results = await this.#search(this.#input.value);
+      if (results.length > 0) this.#go(results[0]);
+      else this.#status.value = `No site matching ${this.#input.value} is on the map.`;
+    });
+    addEventListener('hashchange', () => this.#fromHash());
+    customElements.whenDefined('icon-map').then(() => this.#fromHash());
+  }
+
+  async #search(text) {
+    const query = text.trim().toLowerCase();
+    if (!query) return [];
+    try {
+      const response = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
+      return response.ok ? await response.json() : [];
+    } catch {
+      return [];
+    }
+  }
+
+  async #suggest() {
+    const ticket = ++this.#latest;
+    const results = await this.#search(this.#input.value);
+    if (ticket !== this.#latest) return; // a newer keystroke is already being answered
+    this.#results = results;
+    this.#options.replaceChildren(
+      ...results.map((result) =>
+        Object.assign(document.createElement('option'), { value: result.domain }),
+      ),
+    );
+  }
+
+  async #go(result) {
+    this.#latest++;
+    this.#input.value = result.domain;
+    this.#options.replaceChildren();
+    const shown = await document.querySelector('icon-map')?.show(result);
+    this.#status.value = shown
+      ? `Showing ${result.domain}.`
+      : `${result.domain} could not be shown.`;
+    if (shown && decodeURIComponent(location.hash.slice(1)) !== result.domain) {
+      history.replaceState(null, '', `#${encodeURIComponent(result.domain)}`);
+    }
+  }
+
+  /** A link such as /#example.com opens on that site with the box filled in. */
+  async #fromHash() {
+    const domain = decodeURIComponent(location.hash.slice(1)).trim().toLowerCase();
+    if (!domain || domain === this.#input.value) return;
+    this.#input.value = domain;
+    const match = (await this.#search(domain)).find((result) => result.domain === domain);
+    if (match) this.#go(match);
+    else this.#status.value = `${domain} is not on the map.`;
+  }
+}
+
+customElements.define('site-search', SiteSearch);

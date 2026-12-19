@@ -89,6 +89,15 @@ function mapPage(env: Env, map: MapInfo): string {
   // Inline and before first paint: no flash of the top-left corner.
   const centre = `<script>scrollTo((document.documentElement.scrollWidth-innerWidth)/2,(document.documentElement.scrollHeight-innerHeight)/2)</script>`;
   const body = `<h1 class="visually-hidden">Favorite Icons of Internet</h1>
+<site-search hidden>
+<form role="search">
+<label class="visually-hidden" for="site-search-input">Find a site on the map</label>
+<input id="site-search-input" type="search" name="q" list="site-search-options" placeholder="Find a site…"
+  autocomplete="off" autocapitalize="none" spellcheck="false" enterkeyhint="search">
+<datalist id="site-search-options"></datalist>
+<output class="visually-hidden" aria-live="polite"></output>
+</form>
+</site-search>
 <icon-map grid="${GRID_SIZE}" icon="${ICON_SIZE}" border="${BORDER_SIZE}" tiles="${map.tiles.length}"
   ${map.tiles.length > SSR_TILES ? 'manifest="/map.json"' : ''} tile-base="${esc(env.TILE_BASE_URL.replace(/\/$/, ''))}/tiles/"
   style="--side:${side};--tile:${TILE_SIZE}px">
@@ -251,6 +260,13 @@ export async function handleRequest(
       });
     case '/og_image.jpg':
       return cached(here, ctx, () => serveObject(env, 'og/image.jpg'));
+  }
+  if (url.pathname === '/api/search') {
+    const query = (url.searchParams.get('q') ?? '').trim().toLowerCase().slice(0, 100);
+    if (!query) return Response.json([]);
+    return cached(`${here}?q=${encodeURIComponent(query)}`, ctx, async () =>
+      Response.json(await catalog.search(query), { headers: { 'cache-control': PAGE_CACHE } }),
+    );
   }
   if (url.pathname === '/api/site') {
     // Title, preview image URL and icon history for one site; fetched when its popover opens.

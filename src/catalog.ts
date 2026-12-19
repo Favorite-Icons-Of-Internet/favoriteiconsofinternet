@@ -11,6 +11,7 @@ import type {
   RunInfo,
   RunState,
   RunStats,
+  SearchResult,
   Snapshot,
   TileEntry,
   TileRef,
@@ -94,9 +95,11 @@ CREATE TABLE IF NOT EXISTS tiles (
   sig TEXT NOT NULL,
   n INTEGER NOT NULL,
   ready INTEGER NOT NULL DEFAULT 0,
+  tile_id INTEGER NOT NULL,
   PRIMARY KEY (run, idx)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS tiles_sig ON tiles (sig);
+CREATE INDEX IF NOT EXISTS tiles_tile ON tiles (tile_id, run);
 `;
 
 interface RunRow {
@@ -609,12 +612,13 @@ export class Catalog extends DurableObject<Env> {
         ? 1
         : 0;
       this.#sql.exec(
-        'INSERT OR REPLACE INTO tiles (run, idx, sig, n, ready) VALUES (?, ?, ?, ?, ?)',
+        'INSERT OR REPLACE INTO tiles (run, idx, sig, n, ready, tile_id) VALUES (?, ?, ?, ?, ?, ?)',
         runId,
         cursor.idx,
         sig,
         rows.length,
         ready,
+        tile.id,
       );
       if (!ready) messages.push({ type: 'tile', run: runId, idx: cursor.idx, sig, entries });
       cursor.idx++;
@@ -757,6 +761,33 @@ export class Catalog extends DurableObject<Env> {
       icons: tiles.reduce((sum, tile) => sum + tile.n, 0),
       tiles,
     };
+  }
+
+  /**
+   * Sites on the published map whose domain starts with `query`: an exact match first, then
+   * by rank. Each result says which tile holds the site; the tile's own host list gives the
+   * cell, so a result stays right even while the next map is being built.
+   */
+  search(query: string, limit = 8): SearchResult[] {
+    const published = this.#publishedRun();
+    const prefix = query
+      .trim()
+      .toLowerCase()
+      .replace(/^[a-z]+:\/\//, '')
+      .replace(/^www\./, '')
+      .replace(/\/.*$/, '');
+    if (!published || !prefix) return [];
+    return this.#all<{ domain: string; origin: string; idx: number; sig: string }>(
+      `SELECT origins.domain, origins.origin, tiles.idx, tiles.sig
+         FROM origins JOIN tiles ON tiles.tile_id = origins.slot_tile AND tiles.run = ?
+        WHERE origins.domain >= ? AND origins.domain < ?
+        ORDER BY origins.domain <> ?, origins.rank, origins.domain LIMIT ?`,
+      published.id,
+      prefix,
+      prefix + '\uffff',
+      prefix,
+      limit,
+    ).map((row) => ({ domain: row.domain, host: hostOf(row.origin), idx: row.idx, sig: row.sig }));
   }
 
   /** Icon keys of the top-ranked sites, in map order. */

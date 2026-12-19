@@ -124,6 +124,15 @@ export interface TileRef {
   n: number;
 }
 
+export interface SearchResult {
+  domain: string;
+  /** As listed in the tile's host list. */
+  host: string;
+  /** The tile's position on the map (0 is the centre) and its signature. */
+  idx: number;
+  sig: string;
+}
+
 export interface MapInfo {
   run: number | null;
   finished_at: number | null;

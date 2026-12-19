@@ -48,7 +48,7 @@ async function fakeFetch(input: RequestInfo | URL): Promise<Response> {
   if (url.pathname === '/') {
     return respond(
       `<!doctype html><html><head><title> ${site.title ?? url.host} &amp; friends </title>
-       <meta property="og:image" content="/social.png">
+       ${site.fill ? '<meta property="og:image" content="/social.png">' : ''}
        ${site.fill ? '<link rel="icon" href="/icon.svg">' : ''}</head><body><p>Hello</p></body></html>`,
       'text/html',
     );
@@ -149,6 +149,11 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   expect(await testEnv.BUCKET.head(`tiles/${first.tiles[0].sig}.avif`)).not.toBeNull();
   expect(await testEnv.BUCKET.head('og/image.jpg')).not.toBeNull();
 
+  // A page that names no preview image has none; its title is kept even without an icon.
+  expect(await catalog.getSite('noicon.test')).toMatchObject({
+    title: 'noicon.test & friends',
+    preview: null,
+  });
   let top5 = (await catalog.getSite('top5.test')) as SiteInfo;
   expect(top5.title).toBe('top5.test & friends');
   expect(top5.preview).toBe('https://top5.test/social.png');
@@ -216,6 +221,17 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   );
   const site = (await (await get('/api/site?host=www.top5.test')).json()) as SiteInfo;
   expect(site.history).toHaveLength(2);
+  const found = (await (await get('/api/search?q=TOP5')).json()) as {
+    domain: string;
+    host: string;
+    idx: number;
+    sig: string;
+  }[];
+  expect(found[0]).toMatchObject({ domain: 'top5.test', host: 'top5.test', idx: top5At.tile });
+  expect(found.length).toBeGreaterThan(1); // top50.test, top51.test, …
+  expect((await tileHosts(found[0].sig))[top5At.cell]).toBe('top5.test');
+  expect(await (await get('/api/search?q=next3.test')).json()).toEqual([]); // no longer on the map
+  expect(home).toContain('<site-search hidden>');
   expect((await get('/stats')).status).toBe(200);
   const start = new Request('https://example.test/admin/run', { method: 'POST' });
   expect((await worker.fetch(start as any, testEnv, { waitUntil() {} } as any)).status).toBe(403); // no token configured
