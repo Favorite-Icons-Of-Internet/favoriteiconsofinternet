@@ -107,7 +107,7 @@ function mapPage(env: Env, map: MapInfo): string {
 <output class="visually-hidden" aria-live="polite"></output>
 </form>
 </site-search>
-<icon-map grid="${GRID_SIZE}" icon="${ICON_SIZE}" border="${BORDER_SIZE}" tiles="${map.tiles.length}"
+<icon-map grid="${GRID_SIZE}" icon="${ICON_SIZE}" border="${BORDER_SIZE}" tiles="${map.tiles.length}" crawl="${map.run}"
   ${map.tiles.length > SSR_TILES ? 'manifest="/map.json"' : ''} tile-base="${esc(env.TILE_BASE_URL.replace(/\/$/, ''))}/tiles/" details-base="${esc(env.TILE_BASE_URL.replace(/\/$/, ''))}/details/"
   style="--side:${side};--tile:${TILE_SIZE}px">
 ${images}
@@ -289,7 +289,7 @@ export async function publishPage(env: Env): Promise<void> {
       { httpMetadata: { contentType: 'application/json', cacheControl: PAGE_CACHE } },
     ),
   ]);
-  await purgeEdge(env, ['/', MAP_PATH, '/map.json']);
+  await purgeEdge(env, ['/', MAP_PATH, '/map.json', '/og_image.jpg']);
 }
 
 /**
@@ -475,7 +475,9 @@ export async function handleRequest(
   if (url.pathname === '/api/search') {
     const query = (url.searchParams.get('q') ?? '').trim().toLowerCase().slice(0, 100);
     if (!query) return Response.json([]);
-    return cached(`${here}?q=${encodeURIComponent(query)}`, ctx, async () =>
+    // The page names the crawl it shows, so a new map never reads answers cached for an old one.
+    const crawl = /^\d{1,9}$/.exec(url.searchParams.get('crawl') ?? '')?.[0] ?? '';
+    return cached(`${here}?q=${encodeURIComponent(query)}&crawl=${crawl}`, ctx, async () =>
       Response.json(await catalog.search(query), { headers: { 'cache-control': PAGE_CACHE } }),
     );
   }
