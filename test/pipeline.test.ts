@@ -277,7 +277,9 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   const home = await page.text();
   expect(home).toContain(`/tiles/${third.tiles[1].sig}.avif`);
   expect(home.match(/<img /g)).toHaveLength(3);
-  expect(home).toContain('style="grid-area:2/2"'); // tile 0 at the centre of a 3×3 grid
+  // Three tiles fill a 2×2 grid from its top-left corner, with no empty row or column.
+  expect(home).toContain('--cols:2;--rows:2;--left:0;--top:0');
+  expect(home).toContain('style="grid-area:1/1"');
   const icon = await get(`/icons/${top5.history[0].icon}.png`);
   expect(icon.headers.get('content-type')).toBe('image/png');
   expect(new Uint8Array(await icon.arrayBuffer()).subarray(1, 4)).toEqual(

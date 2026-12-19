@@ -51,7 +51,12 @@ class IconMap extends HTMLElement {
   #icon;
   #cell;
   #tile;
-  #radius;
+  // The grid holds only the rows and columns in use: the centre tile is #left columns
+  // and #top rows in, and the grid is #cols by #rows tiles.
+  #left;
+  #top;
+  #cols;
+  #rows;
   #tileBase;
   #detailsBase;
   #popover;
@@ -69,7 +74,17 @@ class IconMap extends HTMLElement {
     const border = Number(this.getAttribute('border')) || 0;
     this.#cell = this.#icon + border * 2;
     this.#tile = this.#cell * this.#grid;
-    this.#radius = (Number(getComputedStyle(this).getPropertyValue('--side')) - 1) / 2;
+    const style = getComputedStyle(this);
+    const size = (name) => Number(style.getPropertyValue(name));
+    if (style.getPropertyValue('--cols')) {
+      [this.#left, this.#top, this.#cols, this.#rows] = ['--left', '--top', '--cols', '--rows'].map(
+        size,
+      );
+    } else {
+      // A page published before the grid was trimmed: a full square around the centre.
+      this.#cols = this.#rows = size('--side');
+      this.#left = this.#top = (this.#cols - 1) / 2;
+    }
     this.#tileBase = this.getAttribute('tile-base') || '/tiles/';
     this.#detailsBase = this.getAttribute('details-base') || '/details/';
 
@@ -318,17 +333,19 @@ class IconMap extends HTMLElement {
   #fill() {
     const rect = this.getBoundingClientRect();
     const margin = this.#tile; // one tile beyond each edge of the window
-    const first = (edge) => Math.floor((-edge - margin) / this.#tile) - this.#radius;
-    const last = (edge, size) => Math.floor((-edge + size + margin) / this.#tile) - this.#radius;
+    // Grid lines (0-based, from the map's top-left) within a tile of the window
+    const first = (edge) => Math.max(Math.floor((-edge - margin) / this.#tile), 0);
+    const last = (edge, size, count) =>
+      Math.min(Math.floor((-edge + size + margin) / this.#tile), count - 1);
     const fragment = document.createDocumentFragment();
     for (
-      let y = Math.max(first(rect.top), -this.#radius);
-      y <= Math.min(last(rect.top, innerHeight), this.#radius);
+      let y = first(rect.top) - this.#top;
+      y <= last(rect.top, innerHeight, this.#rows) - this.#top;
       y++
     ) {
       for (
-        let x = Math.max(first(rect.left), -this.#radius);
-        x <= Math.min(last(rect.left, innerWidth), this.#radius);
+        let x = first(rect.left) - this.#left;
+        x <= last(rect.left, innerWidth, this.#cols) - this.#left;
         x++
       ) {
         if (this.#placed.has(this.#gridArea(x, y))) continue;
@@ -340,7 +357,7 @@ class IconMap extends HTMLElement {
   }
 
   #gridArea(x, y) {
-    return `${y + this.#radius + 1}/${x + this.#radius + 1}`;
+    return `${y + this.#top + 1}/${x + this.#left + 1}`;
   }
 
   #createTile(x, y, sig, details) {
@@ -364,7 +381,8 @@ class IconMap extends HTMLElement {
    */
   async show(result) {
     const [x, y] = spiral(result.idx);
-    if (Math.max(Math.abs(x), Math.abs(y)) > this.#radius) return false;
+    const [column, row] = [x + this.#left, y + this.#top];
+    if (column < 0 || column >= this.#cols || row < 0 || row >= this.#rows) return false;
     let img = this.#placed.get(this.#gridArea(x, y));
     if (!img) {
       img = this.#createTile(x, y, result.sig, result.dsig);

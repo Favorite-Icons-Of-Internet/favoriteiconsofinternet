@@ -7,7 +7,7 @@ import {
   SSR_TILES,
   TILE_SIZE,
 } from './constants';
-import { spiral, spiralRadius } from './spiral';
+import { spiral, spiralBounds } from './spiral';
 import { iconPng } from './tiles';
 import type { Env, MapInfo, RunInfo, RunRecord, Snapshot, TileRef } from './types';
 
@@ -70,14 +70,14 @@ ${body}
 </html>`;
 }
 
-function tileImg(env: Env, tile: TileRef, radius: number): string {
+function tileImg(env: Env, tile: TileRef, left: number, top: number): string {
   const [x, y] = spiral(tile.idx);
   const attributes = [
     `src="${esc(tileUrl(env, tile.sig, 'avif'))}"`,
     `data-tile="${esc(tile.sig)}"`,
     `data-details="${esc(tile.dsig)}"`,
     `width="${TILE_SIZE}" height="${TILE_SIZE}"`,
-    `style="grid-area:${y + radius + 1}/${x + radius + 1}"`,
+    `style="grid-area:${y + top + 1}/${x + left + 1}"`,
     `alt="${tile.n} site icons, tile ${tile.idx + 1}"`,
   ];
   if (tile.idx >= EAGER_TILES) attributes.push('loading="lazy"');
@@ -95,11 +95,11 @@ function mapPage(env: Env, map: MapInfo): string {
 <p>The first crawl has not been published yet. <a href="/stats">Follow its progress</a>.</p></main>`,
     );
   }
-  const radius = spiralRadius(map.tiles.length);
-  const side = radius * 2 + 1;
+  // Only the rows and columns that hold tiles: the outer ring of the spiral is rarely full.
+  const { left, top, cols, rows } = spiralBounds(map.tiles.length);
   const images = map.tiles
     .slice(0, SSR_TILES)
-    .map((tile) => tileImg(env, tile, radius))
+    .map((tile) => tileImg(env, tile, left, top))
     .join('\n');
   // The map is larger than the screen and grows outward from its centre, so start there.
   // Inline and before first paint: no flash of the top-left corner.
@@ -116,7 +116,7 @@ function mapPage(env: Env, map: MapInfo): string {
 </site-search>
 <icon-map grid="${GRID_SIZE}" icon="${ICON_SIZE}" border="${BORDER_SIZE}" tiles="${map.tiles.length}" crawl="${map.run}"
   ${map.tiles.length > SSR_TILES ? 'manifest="/map.json"' : ''} tile-base="${esc(env.TILE_BASE_URL.replace(/\/$/, ''))}/tiles/" details-base="${esc(env.TILE_BASE_URL.replace(/\/$/, ''))}/details/"
-  style="--side:${side};--tile:${TILE_SIZE}px">
+  style="--cols:${cols};--rows:${rows};--left:${left};--top:${top};--tile:${TILE_SIZE}px">
 ${images}
 </icon-map>
 ${centre}

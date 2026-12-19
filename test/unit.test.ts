@@ -3,7 +3,7 @@ import { readCruxList } from '../src/crux';
 import { cleanText } from '../src/discover';
 import { HashSet64, hex64 } from '../src/hash';
 import { fingerprint, similar, toThumbnail } from '../src/image';
-import { spiral, spiralRadius } from '../src/spiral';
+import { spiral, spiralBounds, spiralRadius } from '../src/spiral';
 
 const text = (value: string) => new TextEncoder().encode(value);
 const stream = (value: string) => new Response(value).body!;
@@ -124,4 +124,24 @@ describe('icons', () => {
     expect(similar(original.fingerprint, reshaped.fingerprint)).toBe(false);
     expect(fingerprint(original.rgba)).toBe(original.fingerprint);
   });
+});
+
+it('sizes the map to the tiles in use', () => {
+  expect(spiralBounds(1)).toEqual({ left: 0, top: 0, cols: 1, rows: 1 });
+  // Six tiles: the centre, one to its right, and the row below. Nothing above.
+  expect(spiralBounds(6)).toEqual({ left: 1, top: 0, cols: 3, rows: 2 });
+  expect(spiralBounds(9)).toEqual({ left: 1, top: 1, cols: 3, rows: 3 });
+  for (const count of [2, 7, 10, 26, 400, 10000]) {
+    const { left, top, cols, rows } = spiralBounds(count);
+    const used = new Set<string>();
+    for (let n = 0; n < count; n++) {
+      const [x, y] = spiral(n);
+      expect(x + left).toBeGreaterThanOrEqual(0);
+      expect(x + left).toBeLessThan(cols);
+      expect(y + top).toBeGreaterThanOrEqual(0);
+      expect(y + top).toBeLessThan(rows);
+      used.add(`col${x + left}`).add(`row${y + top}`);
+    }
+    expect(used.size).toBe(cols + rows); // every row and column holds a tile
+  }
 });
