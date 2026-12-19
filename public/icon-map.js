@@ -91,6 +91,7 @@ class IconMap extends HTMLElement {
   #anchor; // sits over the icon the popover describes
   #shown = null; // the <area> the popover describes
   #dismissed = null; // an <area> the reader just closed the popover on
+  #showing = 0; // counts openings, so a slow answer for an earlier one is dropped
   #details = new Map(); // details file name → promise of its contents
   #manifest = null;
   #placed = new Map(); // grid area → <img>
@@ -150,6 +151,18 @@ class IconMap extends HTMLElement {
       this.#shown?.focus();
       this.#popover.hidePopover();
     });
+    let pointing = false;
+    const point = () => {
+      if (pointing || !this.#shown) return;
+      pointing = true;
+      requestAnimationFrame(() => {
+        pointing = false;
+        this.#point();
+      });
+    };
+    addEventListener('scroll', point, { passive: true });
+    addEventListener('resize', point);
+    new ResizeObserver(point).observe(this.#popover);
     this.#popover.addEventListener('toggle', (event) => {
       if (event.newState !== 'closed') return;
       this.#shown = null;
@@ -218,6 +231,8 @@ class IconMap extends HTMLElement {
       return;
     }
     if (!focused && this.#locked()) return;
+    // Firefox reports the pointer entering the same icon again as it moves across it.
+    if (this.#shown === area && this.#popover.matches(':popover-open')) return;
     this.#show(area);
   }
 
@@ -246,20 +261,37 @@ class IconMap extends HTMLElement {
     current.className = 'current';
     current.append(sprite, name, close);
 
-    // One pointer per side the popover can be on; CSS shows the one that applies.
-    const pointers = ['up', 'down', 'left', 'right'].map((side) => {
-      const pointer = document.createElement('span');
-      pointer.className = `pointer ${side}`;
-      return pointer;
-    });
-    this.#popover.replaceChildren(...pointers, current);
+    // A small triangle from the popover to the icon; #point() says which side it is on.
+    const pointer = document.createElement('span');
+    pointer.className = 'pointer';
+    this.#popover.replaceChildren(pointer, current);
     this.#shown = area;
     // The popover is placed by CSS anchor positioning, against this marker over the icon.
     this.#anchor.style.left = `${img.offsetLeft + left}px`;
     this.#anchor.style.top = `${img.offsetTop + top}px`;
     this.#anchor.hidden = false;
     this.#popover.showPopover();
-    this.#showDetails(area, img);
+    this.#point();
+    this.#showDetails(area, img, ++this.#showing);
+  }
+
+  /**
+   * Records which side of the icon the popover ended up on, so the pointer can be drawn
+   * between them. CSS chooses the side (below, else above, else beside) and may change it
+   * as the page scrolls or the popover grows.
+   */
+  #point() {
+    if (!this.#popover.matches(':popover-open')) return;
+    const popover = this.#popover.getBoundingClientRect();
+    const icon = this.#anchor.getBoundingClientRect();
+    this.#popover.dataset.side =
+      popover.top >= icon.bottom
+        ? 'below'
+        : popover.bottom <= icon.top
+          ? 'above'
+          : popover.left >= icon.right
+            ? 'right'
+            : 'left';
   }
 
   /**
@@ -267,12 +299,12 @@ class IconMap extends HTMLElement {
    * They come from one static file per tile, fetched the first time one of its icons is
    * opened.
    */
-  async #showDetails(area, img) {
+  async #showDetails(area, img, ticket) {
     const file = img.dataset.details;
     if (!file) return;
     // A short pause, so sweeping the pointer across the map does not fetch every tile's file.
     if (!this.#details.has(file)) await new Promise((resolve) => setTimeout(resolve, 250));
-    if (this.#shown !== area) return;
+    if (ticket !== this.#showing) return;
     if (!this.#details.has(file)) {
       this.#details.set(
         file,
@@ -292,7 +324,8 @@ class IconMap extends HTMLElement {
         current: last === null,
       })),
     };
-    if (this.#shown !== area || !site) return;
+    // Only the newest opening fills the popover, or its details would be added twice.
+    if (ticket !== this.#showing || !site) return;
 
     if (site.title) {
       const title = document.createElement('p');
@@ -447,6 +480,8 @@ class SiteSearch extends HTMLElement {
   #results = [];
   #latest = 0;
   #timer;
+  /** False from an Enter keypress until a submit or a picked suggestion answers it. */
+  #answered = true;
 
   connectedCallback() {
     this.#input = this.querySelector('input');
@@ -455,6 +490,7 @@ class SiteSearch extends HTMLElement {
     this.hidden = false;
 
     this.#input.addEventListener('input', (event) => {
+      this.#answered = true;
       if (this.#input.value === '') this.#forget();
       // Picking a suggestion fires "input" without a typed character.
       const picked = this.#results.find((result) => result.domain === this.#input.value);
@@ -462,15 +498,27 @@ class SiteSearch extends HTMLElement {
       clearTimeout(this.#timer);
       this.#timer = setTimeout(() => this.#suggest(), 150);
     });
-    this.querySelector('form').addEventListener('submit', async (event) => {
+    this.querySelector('form').addEventListener('submit', (event) => {
       event.preventDefault();
-      clearTimeout(this.#timer);
-      const results = await this.#search(this.#input.value);
-      if (results.length > 0) this.#go(results[0]);
-      else this.#status.value = `No site matching ${this.#input.value} is on the map.`;
+      this.#submit();
+    });
+    // Safari swallows Enter while its list of suggestions is open: nothing is picked and
+    // the form is not submitted. If Enter led to neither, search for what was typed.
+    this.#input.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' || event.isComposing) return;
+      this.#answered = false;
+      setTimeout(() => this.#answered || this.#submit(), 50);
     });
     addEventListener('hashchange', () => this.#fromHash());
     customElements.whenDefined('icon-map').then(() => this.#fromHash());
+  }
+
+  async #submit() {
+    this.#answered = true;
+    clearTimeout(this.#timer);
+    const results = await this.#search(this.#input.value);
+    if (results.length > 0) this.#go(results[0]);
+    else this.#status.value = `No site matching ${this.#input.value} is on the map.`;
   }
 
   async #search(text) {
