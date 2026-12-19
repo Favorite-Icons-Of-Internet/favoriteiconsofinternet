@@ -36,11 +36,14 @@
     "CRAWL_LIMIT": "1000",
     "CRUX_LIST_URL": "https://raw.githubusercontent.com/zakird/crux-top-lists/main/data/global/current.csv.gz",
     "SITE_HOSTNAME": "favoriteiconsofinternet.com",
+    // The zone of that name; its edge cache is purged when a new map is published.
+    "ZONE_ID": "a57134221d7a4f254307d63bfb212abd",
     // Set to the public URL of the R2 bucket's custom domain to serve tiles without invoking the Worker.
     "TILE_BASE_URL": "",
     // System admins, who may use /admin: comma-separated StartupAPI user ids (shown at /users/api/me
     // when signed in). Keep the same list in startup-api/wrangler.jsonc.
     "ADMIN_IDS": "2d3569b919de97221fb4ef52c7fb21b203753f25acfcfbd535dbf7e2b59a9206"
   }
-  // Secret: ORIGIN_SECRET (same value as on the StartupAPI Worker in startup-api/)
+  // Secrets: ORIGIN_SECRET (same value as on the StartupAPI Worker in startup-api/) and
+  // CACHE_PURGE_TOKEN (an API token with Zone > Cache Purge on the zone above)
 }

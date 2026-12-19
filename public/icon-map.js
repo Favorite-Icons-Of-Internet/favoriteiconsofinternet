@@ -428,7 +428,9 @@ class SiteSearch extends HTMLElement {
     const query = text.trim().toLowerCase();
     if (!query) return [];
     try {
-      const response = await fetch(`/api/search?q=${encodeURIComponent(query)}`);
+      const response = await fetch(
+        `/api/search?q=${encodeURIComponent(query)}&crawl=${this.getAttribute('crawl') ?? ''}`,
+      );
       return response.ok ? await response.json() : [];
     } catch {
       return [];
