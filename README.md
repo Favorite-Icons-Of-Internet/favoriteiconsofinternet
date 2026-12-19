@@ -50,10 +50,15 @@ of the same domain count once.
 - Every icon is the same size. Tiles hold 10 × 10 icons; tile 0 is at the top centre and
   later tiles wrap around it in arcs, like the bands of a rainbow, so rank falls as you
   move away from the top centre and the map only grows sideways and downward.
-- **Sites keep their place.** A site is given a cell in a tile the first time it has an
-  icon, and stays there. A tile belongs to one rank bucket. When a site leaves the list,
-  loses its icon or changes bucket, its cell is freed and the next newcomer in that bucket
-  takes it.
+- **Sites keep their place, and the map has no gaps.** The map is one long line of
+  cells, 100 to a tile. Each rank bucket has one unbroken stretch of it, as long as the
+  number of its sites that have an icon, so a tile at a boundary holds sites from two
+  buckets and only the map's last tile can be part-filled. A site keeps its cell while
+  that cell is inside its bucket's stretch. When a site leaves the list or loses its icon
+  its cell is freed for a newcomer; when it changes bucket it moves to the new stretch.
+  As buckets grow and shrink the boundaries shift, and the few sites left outside their
+  stretch move to its free cells. On real monthly lists that is a few hundred sites in a
+  million.
 - Within a bucket, newcomers are placed in a fixed mixed-up order (a hash of the domain),
   so a tile is not a block of one colour or one letter. Each icon's hue is stored too, for
   colour-sorted maps later. "Give every site a new place" on `/admin` lays the whole map

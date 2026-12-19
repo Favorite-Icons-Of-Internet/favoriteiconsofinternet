@@ -1,4 +1,4 @@
-import { env, runDurableObjectAlarm } from 'cloudflare:test';
+import { env, runDurableObjectAlarm, runInDurableObject } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import worker from '../src/index';
 import type { CellDetails, Env, MapInfo, SiteInfo, WorkMessage } from '../src/types';
@@ -188,12 +188,16 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
       { error: 'fetch failed', count: 1 },
     ]),
   );
-  // 150 top sites fill two tiles (the second half-empty); 80 more start a third.
+  // 150 top sites fill a tile and half of the next; the 80 that follow carry straight on
+  // in that same tile, so only the last tile has empty cells.
   expect(first.icons).toBe(230);
-  expect(first.tiles.map((tile) => tile.n)).toEqual([100, 50, 80]);
+  expect(first.tiles.map((tile) => tile.n)).toEqual([100, 100, 30]);
   const firstHosts = await Promise.all(first.tiles.map((tile) => tileHosts(tile.sig)));
   expect(firstHosts[0]).toHaveLength(100);
   expect(firstHosts.flat().filter(Boolean)).toHaveLength(230);
+  const group = (host: string | null) => host?.replace(/^www\./, '').replace(/\d+\.test$/, '');
+  expect(firstHosts[0].every((host) => group(host) === 'top')).toBe(true);
+  expect(firstHosts[1].map(group)).toEqual([...Array(50).fill('top'), ...Array(50).fill('next')]);
   expect(firstHosts[2]!.every((host) => host === null || host.startsWith('next'))).toBe(true);
   expect(await testEnv.BUCKET.head(`tiles/${first.tiles[0].sig}.avif`)).not.toBeNull();
   expect(await testEnv.BUCKET.head('og/image.jpg')).not.toBeNull();
@@ -382,8 +386,8 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   const [was, now] = [await placed(before), await placed(again)];
   expect(now.flat().sort()).toEqual(was.flat().sort()); // the same sites, nobody lost
   expect(again.icons).toBe(before.icons);
-  // Tiles are full again: only the last tile of each rank bucket may have empty cells.
-  expect(now.filter((hosts) => hosts.length < 100).length).toBeLessThanOrEqual(2);
+  // Tiles are full: only the last tile of the map may have empty cells.
+  expect(now.filter((hosts) => hosts.length < 100).length).toBeLessThanOrEqual(1);
   // Within a bucket sites are mixed, not grouped by colour or name.
   const firstTile = now[0].map((host) => host.replace(/^www\./, ''));
   expect(firstTile).not.toEqual([...firstTile].sort());
@@ -402,4 +406,55 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   expect(await (await get('/stats')).text()).toContain(
     'Sites left off the map by the content filter',
   );
+
+  // ---- Buckets grow and shrink: boundaries shift, almost nobody moves ----
+  const line = async (map: MapInfo) =>
+    (await Promise.all(map.tiles.map((tile) => tileHosts(tile.sig)))).flat();
+  const rankOf = (host: string) => sites.get(host)!.rank;
+  const check = (cells: (string | null)[], was: (string | null)[]) => {
+    const hosts = cells.filter((host): host is string => host !== null);
+    // No gaps before the end, and every top site comes before every other.
+    expect(cells.indexOf(null) === -1 || cells.indexOf(null) === hosts.length).toBe(true);
+    expect(hosts.map(rankOf)).toEqual(hosts.map(rankOf).sort((a, b) => a - b));
+    // Sites on the map both times that are not where they were
+    return hosts.filter((host) => was.includes(host) && was.indexOf(host) !== cells.indexOf(host));
+  };
+  const settled = await line(cleaned);
+  const boundary = settled.findIndex((host) => host !== null && rankOf(host) === 5000);
+
+  // A new top site: it takes the first cell past the top sites, and the one site that was
+  // there moves to the end of its own stretch.
+  sites.set('riser.test', { rank: 1000, fill: '#345678' });
+  const grown = await line(await crawl(queued));
+  expect(grown[boundary]).toBe('riser.test');
+  expect(check(grown, settled)).toEqual([settled[boundary]]);
+  expect(grown.indexOf(settled[boundary])).toBe(grown.filter(Boolean).length - 1);
+
+  // A top site leaves the list: the hole is filled from the end of its stretch, and the
+  // freed boundary cell from the end of the next. Two sites move at most.
+  sites.delete('top20.test');
+  const shrunk = await line(await crawl(queued));
+  expect(shrunk).not.toContain('top20.test');
+  expect(check(shrunk, grown).length).toBeLessThanOrEqual(2);
+
+  // A site that changes bucket moves into its new stretch.
+  sites.get('next40.test')!.rank = 1000;
+  const promoted = await line(await crawl(queued));
+  expect(promoted.indexOf('next40.test')).toBeLessThan(
+    promoted.findIndex((host) => host !== null && rankOf(host) === 5000),
+  );
+  expect(check(promoted, shrunk).length).toBeLessThanOrEqual(3);
+
+  // ---- Slots from before buckets shared tiles are discarded once ----
+  await runInDurableObject(catalog, (_instance, state) => {
+    state.storage.sql.exec('INSERT INTO map_tiles (bucket, used) VALUES (1000, 100)');
+    state.storage.sql.exec(
+      'UPDATE origins SET slot_tile = slot_tile + 500 WHERE slot_tile IS NOT NULL',
+    );
+  });
+  const migrated = await line(await crawl(queued));
+  check(migrated, promoted);
+  expect(migrated.filter(Boolean).sort()).toEqual(promoted.filter(Boolean).sort());
+  // The marker is gone, so the next crawl keeps everyone where they are.
+  expect(check(await line(await crawl(queued)), migrated)).toEqual([]);
 }, 60_000);
