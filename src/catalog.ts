@@ -83,6 +83,7 @@ CREATE TABLE IF NOT EXISTS runs (
   unchanged INTEGER NOT NULL DEFAULT 0,
   failed INTEGER NOT NULL DEFAULT 0,
   skipped INTEGER NOT NULL DEFAULT 0,
+  filtered INTEGER NOT NULL DEFAULT 0,
   tiles_total INTEGER NOT NULL DEFAULT 0,
   tiles_ready INTEGER NOT NULL DEFAULT 0,
   layout_done INTEGER NOT NULL DEFAULT 0,
@@ -111,6 +112,7 @@ CREATE INDEX IF NOT EXISTS tiles_tile ON tiles (tile_id, run);
 const ADDED_COLUMNS = [
   'ALTER TABLE origins ADD COLUMN shuffle INTEGER',
   'ALTER TABLE runs ADD COLUMN relayout INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE runs ADD COLUMN filtered INTEGER NOT NULL DEFAULT 0',
 ];
 
 /**
@@ -124,6 +126,7 @@ CREATE INDEX IF NOT EXISTS origins_unplaced_mixed ON origins (run, rank, shuffle
   WHERE icon IS NOT NULL AND slot_tile IS NULL;
 CREATE INDEX IF NOT EXISTS origins_unshuffled ON origins (domain)
   WHERE icon IS NOT NULL AND shuffle IS NULL;
+CREATE INDEX IF NOT EXISTS history_icon ON history (icon);
 `;
 
 interface RunRow {
@@ -143,6 +146,7 @@ interface RunRow {
   tiles_ready: number;
   layout_done: number;
   relayout: number;
+  filtered: number;
   cursor: string | null;
   attempts: number;
   note: string | null;
@@ -181,6 +185,7 @@ function toInfo(row: RunRow): RunInfo {
     unchanged: row.unchanged,
     failed: row.failed,
     skipped: row.skipped,
+    filtered: row.filtered,
     tiles_total: row.tiles_total,
     tiles_ready: row.tiles_ready,
     note: row.note,
@@ -358,7 +363,8 @@ export class Catalog extends DurableObject<Env> {
     const run = this.#run(runId);
     if (!run || run.state === 'failed' || run.state === 'published') return;
     const time = now();
-    const counts = { updated: 0, unchanged: 0, failed: 0, skipped: 0 };
+    const counts = { updated: 0, unchanged: 0, failed: 0, skipped: 0, filtered: 0 };
+    const dropped: string[] = []; // icons of adult sites, to delete if no other site has them
     for (const r of results) {
       // Title and preview are replaced only when the home page was actually read this time.
       const pageValues = [
@@ -472,6 +478,34 @@ export class Catalog extends DurableObject<Env> {
             ...pageValues,
           );
           break;
+        case 'filtered': {
+          counts.filtered++;
+          // An adult site: nothing about it is kept except that it was left out, and why.
+          // With no icon it loses its place on the map when the map is next built.
+          dropped.push(
+            ...this.#all<{ icon: string }>(
+              'SELECT icon FROM history WHERE domain = ?',
+              r.domain,
+            ).map((row) => row.icon),
+          );
+          this.#sql.exec('DELETE FROM history WHERE domain = ?', r.domain);
+          this.#sql.exec(
+            `INSERT INTO origins (domain, origin, rank, run, status, error, checked_at)
+             VALUES (?, ?, ?, ?, 'filtered', ?, ?)
+             ON CONFLICT (domain) DO UPDATE SET
+               origin = excluded.origin, rank = excluded.rank, run = excluded.run, status = 'filtered',
+               http_status = NULL, error = excluded.error, icon = NULL, hue = NULL, source_hash = NULL,
+               icon_url = NULL, etag = NULL, last_modified = NULL, fail_count = 0,
+               checked_at = excluded.checked_at, changed_at = NULL, title = NULL, preview = NULL`,
+            r.domain,
+            r.origin,
+            r.rank,
+            runId,
+            r.error ?? 'adult',
+            time,
+          );
+          break;
+        }
         case 'skipped':
           counts.skipped++;
           // Still listed this month, so any icon we already hold stays on the map.
@@ -485,15 +519,23 @@ export class Catalog extends DurableObject<Env> {
           break;
       }
     }
+    const unused = [...new Set(dropped)].filter(
+      (icon) => !this.#one('SELECT 1 FROM history WHERE icon = ? LIMIT 1', icon),
+    );
+    if (unused.length > 0) {
+      await this.#enqueue([{ type: 'gc', keys: unused.map((icon) => `icons/${icon}`) }], 10);
+    }
     if (run.state === 'building') return; // late arrivals: stored, but the count is closed
     this.#sql.exec(
       `UPDATE runs SET processed = processed + ?, updated = updated + ?, unchanged = unchanged + ?,
-         failed = failed + ?, skipped = skipped + ?, progress_at = ? WHERE id = ?`,
+         failed = failed + ?, skipped = skipped + ?, filtered = filtered + ?, progress_at = ?
+       WHERE id = ?`,
       results.length,
       counts.updated,
       counts.unchanged,
       counts.failed,
       counts.skipped,
+      counts.filtered,
       time,
       runId,
     );
@@ -809,6 +851,10 @@ export class Catalog extends DurableObject<Env> {
       top_errors: group('error', "AND status = 'failed'")
         .slice(0, 20)
         .map((row) => ({ error: String(row.key), count: row.count })),
+      filtered: group('error', "AND status = 'filtered'").map((row) => ({
+        reason: String(row.key),
+        count: row.count,
+      })),
     };
   }
 

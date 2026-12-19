@@ -55,7 +55,12 @@ export interface SiteInfo extends PageInfo {
   history: HistoryEntry[];
 }
 
-export type CrawlStatus = 'updated' | 'unchanged' | 'not_modified' | 'failed' | 'skipped';
+/**
+ * `filtered`: an adult site, left off the map. `error` says how it was recognised; see
+ * FILTER_REASONS in constants.ts.
+ */
+export type CrawlStatus =
+  'updated' | 'unchanged' | 'not_modified' | 'failed' | 'skipped' | 'filtered';
 
 export interface CrawlResult extends Target {
   status: CrawlStatus;
@@ -101,6 +106,8 @@ export interface RunInfo {
   unchanged: number;
   failed: number;
   skipped: number;
+  /** Adult sites left off the map. */
+  filtered: number;
   tiles_total: number;
   tiles_ready: number;
   note: string | null;
@@ -112,6 +119,8 @@ export interface RunStats {
   by_status: Record<string, number>;
   by_http_status: Record<string, number>;
   top_errors: { error: string; count: number }[];
+  /** Adult sites left off the map, by how each was recognised. Absent on older runs. */
+  filtered?: { reason: string; count: number }[];
 }
 
 /** A run with the breakdown recorded when it was published (null for runs that never were). */
