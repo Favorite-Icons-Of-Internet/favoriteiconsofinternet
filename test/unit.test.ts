@@ -3,7 +3,7 @@ import { readCruxList } from '../src/crux';
 import { cleanText } from '../src/discover';
 import { HashSet64, hex64 } from '../src/hash';
 import { fingerprint, similar, toThumbnail } from '../src/image';
-import { spiral, spiralBounds, spiralRadius } from '../src/spiral';
+import { arc, arcBounds, arcOf } from '../src/layout';
 
 const text = (value: string) => new TextEncoder().encode(value);
 const stream = (value: string) => new Response(value).body!;
@@ -14,17 +14,28 @@ function svg(fill: string, extra = ''): Uint8Array {
   );
 }
 
-describe('spiral', () => {
-  it('starts in the centre and fills ring by ring without gaps or overlaps', () => {
-    expect(spiral(0)).toEqual([0, 0]);
-    expect(spiral(1)).toEqual([1, 0]);
+describe('map layout', () => {
+  it('starts at the top centre and wraps arcs around it without gaps or overlaps', () => {
+    expect(arc(0)).toEqual([0, 0]);
+    // The first arc: left, right, down both sides, then the bottom centre.
+    expect([1, 2, 3, 4, 5].map(arc)).toEqual([
+      [-1, 0],
+      [1, 0],
+      [-1, 1],
+      [1, 1],
+      [0, 1],
+    ]);
     const seen = new Set<string>();
-    for (let n = 0; n < 49; n++) {
-      const [x, y] = spiral(n);
-      expect(Math.max(Math.abs(x), Math.abs(y))).toBe(spiralRadius(n + 1));
+    for (let n = 0; n < 45; n++) {
+      const [x, y] = arc(n);
+      expect(y).toBeGreaterThanOrEqual(0); // nothing above the first tile
+      expect(Math.max(Math.abs(x), y)).toBe(arcOf(n));
       seen.add(`${x},${y}`);
     }
-    expect(seen.size).toBe(49); // exactly the 7×7 square
+    expect(seen.size).toBe(45); // exactly a block 9 wide and 5 tall
+    for (const n of [0, 1, 5, 6, 14, 15, 9999, 123456, 2 ** 40]) {
+      expect(arcOf(n + 1) - arcOf(n)).toBeGreaterThanOrEqual(0);
+    }
   });
 });
 
@@ -127,15 +138,16 @@ describe('icons', () => {
 });
 
 it('sizes the map to the tiles in use', () => {
-  expect(spiralBounds(1)).toEqual({ left: 0, top: 0, cols: 1, rows: 1 });
-  // Six tiles: the centre, one to its right, and the row below. Nothing above.
-  expect(spiralBounds(6)).toEqual({ left: 1, top: 0, cols: 3, rows: 2 });
-  expect(spiralBounds(9)).toEqual({ left: 1, top: 1, cols: 3, rows: 3 });
+  expect(arcBounds(1)).toEqual({ left: 0, top: 0, cols: 1, rows: 1 });
+  expect(arcBounds(2)).toEqual({ left: 1, top: 0, cols: 2, rows: 1 });
+  // Six tiles complete the first arc: three across, two down.
+  expect(arcBounds(6)).toEqual({ left: 1, top: 0, cols: 3, rows: 2 });
+  expect(arcBounds(8)).toEqual({ left: 2, top: 0, cols: 5, rows: 2 });
   for (const count of [2, 7, 10, 26, 400, 10000]) {
-    const { left, top, cols, rows } = spiralBounds(count);
+    const { left, top, cols, rows } = arcBounds(count);
     const used = new Set<string>();
     for (let n = 0; n < count; n++) {
-      const [x, y] = spiral(n);
+      const [x, y] = arc(n);
       expect(x + left).toBeGreaterThanOrEqual(0);
       expect(x + left).toBeLessThan(cols);
       expect(y + top).toBeGreaterThanOrEqual(0);

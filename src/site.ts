@@ -7,7 +7,7 @@ import {
   SSR_TILES,
   TILE_SIZE,
 } from './constants';
-import { spiral, spiralBounds } from './spiral';
+import { arc, arcBounds } from './layout';
 import { iconPng } from './tiles';
 import type { Env, MapInfo, RunInfo, RunRecord, Snapshot, TileRef } from './types';
 
@@ -17,6 +17,11 @@ import type { Env, MapInfo, RunInfo, RunRecord, Snapshot, TileRef } from './type
  * to "/": the Worker already answers both paths.
  */
 const MAP_PATH = '/new';
+/**
+ * Part of the script and stylesheet addresses. Raise it when a page's HTML only works
+ * with the new script or styles, so a browser never pairs it with older copies it holds.
+ */
+const ASSETS_VERSION = 2;
 
 const HTML = { 'content-type': 'text/html; charset=utf-8' };
 /**
@@ -61,7 +66,7 @@ function layout(env: Env, title: string, head: string, body: string): string {
 <meta property="og:image:height" content="630">
 <meta name="color-scheme" content="light dark">
 <link rel="icon" href="/favicon.ico">
-<link rel="stylesheet" href="/site.css">
+<link rel="stylesheet" href="/site.css?v=${ASSETS_VERSION}">
 ${head}
 </head>
 <body>
@@ -71,7 +76,7 @@ ${body}
 }
 
 function tileImg(env: Env, tile: TileRef, left: number, top: number): string {
-  const [x, y] = spiral(tile.idx);
+  const [x, y] = arc(tile.idx);
   const attributes = [
     `src="${esc(tileUrl(env, tile.sig, 'avif'))}"`,
     `data-tile="${esc(tile.sig)}"`,
@@ -95,15 +100,16 @@ function mapPage(env: Env, map: MapInfo): string {
 <p>The first crawl has not been published yet. <a href="/stats">Follow its progress</a>.</p></main>`,
     );
   }
-  // Only the rows and columns that hold tiles: the outer ring of the spiral is rarely full.
-  const { left, top, cols, rows } = spiralBounds(map.tiles.length);
+  // Only the rows and columns that hold tiles: the outer arc is rarely full.
+  const { left, top, cols, rows } = arcBounds(map.tiles.length);
   const images = map.tiles
     .slice(0, SSR_TILES)
     .map((tile) => tileImg(env, tile, left, top))
     .join('\n');
-  // The map is larger than the screen and grows outward from its centre, so start there.
-  // Inline and before first paint: no flash of the top-left corner.
-  const centre = `<script>scrollTo((document.documentElement.scrollWidth-innerWidth)/2,(document.documentElement.scrollHeight-innerHeight)/2)</script>`;
+  // The map grows sideways and downward from the tile at its top centre, so start with
+  // that tile in the middle of the window's width. Inline and before first paint: no
+  // flash of the top-left corner.
+  const centre = `<script>scrollTo(${left * TILE_SIZE + TILE_SIZE / 2}-innerWidth/2,0)</script>`;
   const body = `<h1 class="visually-hidden">Favorite Icons of Internet</h1>
 <site-search hidden>
 <form role="search">
@@ -114,7 +120,7 @@ function mapPage(env: Env, map: MapInfo): string {
 <output class="visually-hidden" aria-live="polite"></output>
 </form>
 </site-search>
-<icon-map grid="${GRID_SIZE}" icon="${ICON_SIZE}" border="${BORDER_SIZE}" tiles="${map.tiles.length}" crawl="${map.run}"
+<icon-map grid="${GRID_SIZE}" icon="${ICON_SIZE}" border="${BORDER_SIZE}" tiles="${map.tiles.length}" crawl="${map.run}" layout="arc"
   ${map.tiles.length > SSR_TILES ? 'manifest="/map.json"' : ''} tile-base="${esc(env.TILE_BASE_URL.replace(/\/$/, ''))}/tiles/" details-base="${esc(env.TILE_BASE_URL.replace(/\/$/, ''))}/details/"
   style="--cols:${cols};--rows:${rows};--left:${left};--top:${top};--tile:${TILE_SIZE}px">
 ${images}
@@ -124,7 +130,7 @@ ${centre}
   return layout(
     env,
     'Favorite Icons of Internet',
-    '<base target="_blank">\n<script type="module" src="/icon-map.js"></script>',
+    '<base target="_blank">\n<script type="module" src="/icon-map.js?v=${ASSETS_VERSION}"></script>',
     body,
   );
 }

@@ -47,8 +47,9 @@ of the same domain count once.
 
 ### The map
 
-- Every icon is the same size. Tiles hold 10 × 10 icons; tile 0 is the centre and later
-  tiles spiral outward, so rank falls as you move away from the middle.
+- Every icon is the same size. Tiles hold 10 × 10 icons; tile 0 is at the top centre and
+  later tiles wrap around it in arcs, like the bands of a rainbow, so rank falls as you
+  move away from the top centre and the map only grows sideways and downward.
 - **Sites keep their place.** A site is given a cell in a tile the first time it has an
   icon, and stays there. A tile belongs to one rank bucket. When a site leaves the list,
   loses its icon or changes bucket, its cell is freed and the next newcomer in that bucket
