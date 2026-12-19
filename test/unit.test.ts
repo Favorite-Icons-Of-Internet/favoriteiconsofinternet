@@ -4,6 +4,8 @@ import { cleanText } from '../src/discover';
 import { HashSet64, hex64 } from '../src/hash';
 import { fingerprint, similar, toThumbnail } from '../src/image';
 import { arc, arcBounds, arcOf } from '../src/layout';
+import { runPhases, span } from '../src/phases';
+import type { RunInfo } from '../src/types';
 
 const text = (value: string) => new TextEncoder().encode(value);
 const stream = (value: string) => new Response(value).body!;
@@ -156,4 +158,65 @@ it('sizes the map to the tiles in use', () => {
     }
     expect(used.size).toBe(cols + rows); // every row and column holds a tile
   }
+});
+
+describe('crawl phases', () => {
+  const run = {
+    id: 1,
+    state: 'published',
+    limit: 1000,
+    started_at: 1000,
+    crawl_started_at: 1008,
+    build_started_at: 1133,
+    layout_done_at: 1136,
+    finished_at: 1176,
+    total: 999,
+    processed: 999,
+    tiles_total: 6,
+    tiles_ready: 6,
+  } as RunInfo;
+
+  it('times each phase of a finished crawl', () => {
+    const phases = runPhases(run, 5000);
+    expect(phases.map((phase) => phase.seconds)).toEqual([8, 125, 3, 40]);
+    expect(phases.every((phase) => phase.state === 'done')).toBe(true);
+    expect(span(8)).toBe('8 s');
+    expect(span(125)).toBe('2 min 5 s');
+    expect(span(4500)).toBe('1 h 15 min');
+  });
+
+  it('follows a crawl in progress and one that failed', () => {
+    const crawling = {
+      ...run,
+      state: 'crawling',
+      build_started_at: null,
+      layout_done_at: null,
+      finished_at: null,
+      processed: 400,
+    } as RunInfo;
+    const phases = runPhases(crawling, 1050);
+    expect(phases.map((phase) => phase.state)).toEqual(['done', 'active', 'waiting', 'waiting']);
+    expect(phases.map((phase) => phase.seconds)).toEqual([8, 42, null, null]);
+    expect(phases[1].progress).toEqual({ value: 400, max: 999 });
+    const failed = { ...crawling, state: 'failed', finished_at: 1100 } as RunInfo;
+    expect(runPhases(failed, 5000).map((phase) => phase.state)).toEqual([
+      'done',
+      'stopped',
+      'waiting',
+      'waiting',
+    ]);
+    expect(runPhases(failed, 5000)[1].seconds).toBe(92);
+  });
+
+  it('shows no times for a crawl from before phases were timed', () => {
+    const old = {
+      ...run,
+      crawl_started_at: null,
+      build_started_at: null,
+      layout_done_at: null,
+    } as RunInfo;
+    const phases = runPhases(old, 5000);
+    expect(phases.every((phase) => phase.state === 'done')).toBe(true);
+    expect(phases.slice(1).map((phase) => phase.seconds)).toEqual([null, null, null]);
+  });
 });

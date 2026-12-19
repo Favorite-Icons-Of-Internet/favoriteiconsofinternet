@@ -264,6 +264,129 @@ progress {
   width: 100%;
 }
 
+/* ---- Crawl phases: one colour each, wherever a phase is drawn ---- */
+
+:root {
+  --phase-list: light-dark(#257de0, #338ced);
+  --phase-crawl: light-dark(#f47230, #e76624);
+  --phase-layout: light-dark(#00b894, #00a888);
+  --phase-tiles: light-dark(#f2a600, #d28e05);
+}
+
+[data-phase='list'],
+[data-stage='list'] {
+  --phase: var(--phase-list);
+}
+
+[data-phase='crawl'],
+[data-stage='crawl'] {
+  --phase: var(--phase-crawl);
+}
+
+[data-phase='layout'],
+[data-stage='layout'] {
+  --phase: var(--phase-layout);
+}
+
+[data-phase='tiles'],
+[data-stage='tiles'] {
+  --phase: var(--phase-tiles);
+}
+
+/* The live display: the phases side by side, each with its own bar and time. */
+.stages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 16px;
+  margin: 0 0 16px;
+  padding: 0;
+  list-style: none;
+}
+
+.stages li {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+}
+
+.stages progress {
+  accent-color: var(--phase);
+}
+
+.stages .time {
+  font-variant-numeric: tabular-nums;
+}
+
+.stages [data-state='waiting'] {
+  opacity: 0.55;
+}
+
+.stages [data-state='active'] .name {
+  font-weight: bold;
+}
+
+.stages [data-state='stopped'] .name::after {
+  content: ' (failed here)';
+}
+
+/* A finished crawl's phases as one thin bar, each part as wide as the phase was long. */
+.phase-bar {
+  display: flex;
+  gap: 2px;
+  height: 8px;
+  min-width: 24px;
+}
+
+.phase-bar span {
+  min-width: 2px;
+  background: var(--phase);
+  border-radius: 4px;
+}
+
+.swatch {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: 4px;
+  background: var(--phase);
+  border-radius: 2px;
+}
+
+.runs .phases {
+  min-width: 260px;
+  text-align: left;
+  font-variant-numeric: tabular-nums;
+}
+
+.runs .phases .phase-bar {
+  height: 4px;
+  margin-bottom: 4px;
+}
+
+.runs thead small {
+  font-weight: normal;
+}
+
+.timings {
+  width: auto;
+  margin-bottom: 8px;
+}
+
+.timings thead th:not(:first-child) {
+  text-align: right;
+}
+
+.timings td {
+  padding-left: 24px;
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+}
+
+.timings + .phase-bar {
+  max-width: 480px;
+  margin-bottom: 24px;
+}
+
 .tables {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));

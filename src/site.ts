@@ -8,6 +8,7 @@ import {
   TILE_SIZE,
 } from './constants';
 import { arc, arcBounds } from './layout';
+import { PHASES, runPhases, span, type Phase } from './phases';
 import { iconPng } from './tiles';
 import type { Env, MapInfo, RunInfo, RunRecord, Snapshot, TileRef } from './types';
 
@@ -21,7 +22,7 @@ const MAP_PATH = '/new';
  * Part of the script and stylesheet addresses. Raise it when a page's HTML only works
  * with the new script or styles, so a browser never pairs it with older copies it holds.
  */
-const ASSETS_VERSION = 2;
+const ASSETS_VERSION = 3;
 
 const HTML = { 'content-type': 'text/html; charset=utf-8' };
 /**
@@ -43,6 +44,48 @@ function esc(value: unknown): string {
 const number = (value: number) => value.toLocaleString('en-US');
 const date = (seconds: number | null) =>
   seconds ? new Date(seconds * 1000).toISOString().slice(0, 10) : '—';
+const dateTime = (seconds: number | null) =>
+  seconds ? new Date(seconds * 1000).toISOString().slice(0, 19).replace('T', ' ') : '—';
+const took = (seconds: number | null) => (seconds == null ? '—' : span(seconds));
+
+/**
+ * A crawl's phases as one thin bar, each part as wide as the phase was long. `share` is
+ * the bar's own width as a percentage, for comparing crawls of different lengths.
+ */
+function phaseBar(phases: Phase[], share = 100): string {
+  const timed = phases.filter((phase) => phase.seconds); // a phase of no length draws nothing
+  if (timed.length === 0) return '';
+  const parts = timed
+    .map(
+      (phase) =>
+        `<span data-phase="${phase.key}" style="flex-grow:${phase.seconds}" title="${esc(phase.label)}: ${took(phase.seconds)}"></span>`,
+    )
+    .join('');
+  const name = timed.map((phase) => `${phase.label} ${took(phase.seconds)}`).join(', ');
+  return `<span class="phase-bar" role="img" aria-label="${esc(name)}" style="width:${share.toFixed(1)}%">${parts}</span>`;
+}
+
+/** The live display: one progress bar per phase, each with its own time. */
+function stages(run: RunInfo): string {
+  const items = runPhases(run, Math.floor(Date.now() / 1000))
+    .map((phase) => {
+      // No value: the browser shows a bar that is busy but cannot say how far along.
+      const bar =
+        phase.state === 'waiting'
+          ? 'max="1" value="0"'
+          : phase.state === 'done'
+            ? 'max="1" value="1"'
+            : phase.progress
+              ? `max="${phase.progress.max}" value="${phase.progress.value}"`
+              : phase.state === 'stopped'
+                ? 'max="1" value="0"'
+                : '';
+      return `<li data-stage="${phase.key}" data-state="${phase.state}"><span class="name">${esc(phase.label)}</span>
+<progress ${bar} aria-label="${esc(phase.label)}"></progress><span class="time">${took(phase.seconds)}</span></li>`;
+    })
+    .join('\n');
+  return `<ol class="stages">\n${items}\n</ol>`;
+}
 
 function tileUrl(env: Env, sig: string, extension: 'avif' | 'json'): string {
   return `${env.TILE_BASE_URL.replace(/\/$/, '')}/tiles/${sig}.${extension}`;
@@ -146,7 +189,8 @@ ${field('state', 'State')}${field('limit', 'Sites requested')}${field('processed
 ${field('updated', 'New or changed icons')}${field('unchanged', 'Unchanged')}${field('failed', 'Failed')}
 ${field('skipped', 'Skipped')}${field('filtered', 'Left out by the content filter')}${field('unchecked', 'Not checked by the content filter')}${field('tiles_ready', 'Tiles rendered')}
 </div>
-<p><progress data-field="progress" max="${run.total ?? run.limit}" value="${run.processed}"></progress></p>
+<p>Started <time data-field="started" datetime="${new Date(run.started_at * 1000).toISOString()}">${dateTime(run.started_at)} UTC</time></p>
+${stages(run)}
 <p class="note" data-field="note">${esc(run.note ?? '')}</p>`;
 }
 
@@ -159,30 +203,59 @@ ${rows.map(([key, count]) => `<tr><th scope="row">${esc(key)}</th><td>${number(c
 
 const LIMITS = [1000, 5000, 10000, 50000, 100000, 500000, 1000000];
 
-function duration(run: RunRecord): string {
-  if (!run.finished_at) return '—';
-  const seconds = run.finished_at - run.started_at;
-  if (seconds < 90) return `${seconds} s`;
-  if (seconds < 5400) return `${Math.round(seconds / 60)} min`;
-  return `${(seconds / 3600).toFixed(1)} h`;
+const duration = (run: RunRecord) =>
+  took(run.finished_at ? run.finished_at - run.started_at : null);
+
+/** A crawl's phases for the table of all crawls: the bar, then each phase's time. */
+function phasesCell(run: RunRecord, longest: number): string {
+  const phases = runPhases(run, run.finished_at ?? Math.floor(Date.now() / 1000));
+  if (!phases.some((phase) => phase.start != null && phase.key !== 'list')) return '<td>—</td>';
+  const total = phases.reduce((sum, phase) => sum + (phase.seconds ?? 0), 0);
+  const times = phases.map((phase) => took(phase.seconds)).join(' · ');
+  return `<td class="phases">${phaseBar(phases, longest ? Math.max((total / longest) * 100, 4) : 100)}<span>${times}</span></td>`;
+}
+
+/** When each phase of one crawl began and how long it took. */
+function timings(run: RunRecord): string {
+  const phases = runPhases(run, run.finished_at ?? Math.floor(Date.now() / 1000));
+  const rows = phases
+    .map(
+      (phase) =>
+        `<tr><th scope="row"><span class="swatch" data-phase="${phase.key}"></span>${esc(phase.label)}${phase.state === 'stopped' ? ' (failed here)' : ''}</th><td>${dateTime(phase.start)}</td><td>${took(phase.seconds)}</td></tr>`,
+    )
+    .join('\n');
+  return `<table class="timings"><caption>Timings</caption>
+<thead><tr><th scope="col">Phase</th><th scope="col">Started (UTC)</th><th scope="col">Took</th></tr></thead>
+<tbody>
+${rows}
+<tr><th scope="row">Whole crawl</th><td>${dateTime(run.started_at)}</td><td>${duration(run)}</td></tr>
+</tbody></table>
+${phaseBar(phases)}`;
 }
 
 function runsTable(runs: RunRecord[], selected: number | undefined): string {
   if (runs.length === 0) return '<p>No crawl has been started yet.</p>';
   const cell = (value: number | null | undefined) =>
     `<td>${value == null ? '—' : number(value)}</td>`;
+  // Bars are drawn against the longest crawl listed, so their lengths compare.
+  const longest = Math.max(
+    ...runs.map((run) => (run.finished_at ? run.finished_at - run.started_at : 0)),
+  );
+  const legend = PHASES.map(
+    (phase) => `<span class="swatch" data-phase="${phase.key}"></span>${phase.short.toLowerCase()}`,
+  ).join(' · ');
   const rows = runs
     .map(
       (run) => `<tr${run.id === selected ? ' aria-current="true"' : ''}>
 <th scope="row"><a href="/stats?run=${run.id}">#${run.id}</a></th>
-<td>${date(run.started_at)}</td><td>${esc(run.state)}</td><td>${duration(run)}</td>
+<td>${date(run.started_at)}</td><td>${esc(run.state)}</td><td>${duration(run)}</td>${phasesCell(run, longest)}
 ${cell(run.limit)}${cell(run.processed)}${cell(run.updated)}${cell(run.unchanged)}${cell(run.failed)}${cell(run.skipped)}${cell(run.filtered)}${cell(run.unchecked)}
 ${cell(run.stats?.icons)}${cell(run.stats?.unique_icons)}${cell(run.tiles_total)}
 </tr>`,
     )
     .join('\n');
   return `<div class="scroll"><table class="runs">
-<thead><tr><th scope="col">Crawl</th><th scope="col">Started</th><th scope="col">State</th><th scope="col">Took</th>
+<thead><tr><th scope="col">Crawl</th><th scope="col">Started</th><th scope="col">State</th><th scope="col">Took</th><th scope="col">Phases <small>${legend}</small></th>
 <th scope="col">Requested</th><th scope="col">Crawled</th><th scope="col">New or changed</th><th scope="col">Unchanged</th>
 <th scope="col">Failed</th><th scope="col">Skipped</th><th scope="col">Filtered out</th><th scope="col">Filter check failed</th><th scope="col">Icons on map</th><th scope="col">Distinct icons</th>
 <th scope="col">Tiles</th></tr></thead>
@@ -194,7 +267,7 @@ ${rows}
 function runDetails(run: RunRecord | undefined): string {
   if (!run) return '';
   const stats = run.stats;
-  const heading = `<h2>Crawl #${run.id} in detail</h2>`;
+  const heading = `<h2>Crawl #${run.id} in detail</h2>\n${timings(run)}`;
   if (!stats) {
     return `${heading}<p>${
       run.state === 'failed'
@@ -257,7 +330,7 @@ ${LIMITS.map((limit) => `<option value="${limit}"${limit === preferred ? ' selec
   return layout(
     env,
     'Admin · Favorite Icons of Internet',
-    '<script type="module" src="/crawl-progress.js"></script>',
+    '<script type="module" src="/crawl-progress.js?v=${ASSETS_VERSION}"></script>',
     body,
   );
 }
@@ -279,7 +352,7 @@ ${runDetails(selected)}
   return layout(
     env,
     'Crawl statistics · Favorite Icons of Internet',
-    '<script type="module" src="/crawl-progress.js"></script>',
+    '<script type="module" src="/crawl-progress.js?v=${ASSETS_VERSION}"></script>',
     body,
   );
 }

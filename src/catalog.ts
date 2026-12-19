@@ -115,6 +115,9 @@ const ADDED_COLUMNS = [
   'ALTER TABLE runs ADD COLUMN filtered INTEGER NOT NULL DEFAULT 0',
   'ALTER TABLE origins ADD COLUMN family_checked_at INTEGER',
   'ALTER TABLE runs ADD COLUMN unchecked INTEGER NOT NULL DEFAULT 0',
+  'ALTER TABLE runs ADD COLUMN crawl_started_at INTEGER',
+  'ALTER TABLE runs ADD COLUMN build_started_at INTEGER',
+  'ALTER TABLE runs ADD COLUMN layout_done_at INTEGER',
 ];
 
 /**
@@ -137,6 +140,9 @@ interface RunRow {
   lim: number;
   started_at: number;
   finished_at: number | null;
+  crawl_started_at: number | null;
+  build_started_at: number | null;
+  layout_done_at: number | null;
   progress_at: number;
   total: number | null;
   processed: number;
@@ -182,6 +188,9 @@ function toInfo(row: RunRow): RunInfo {
     limit: row.lim,
     started_at: row.started_at,
     finished_at: row.finished_at,
+    crawl_started_at: row.crawl_started_at,
+    build_started_at: row.build_started_at,
+    layout_done_at: row.layout_done_at,
     total: row.total,
     processed: row.processed,
     updated: row.updated,
@@ -280,8 +289,9 @@ export class Catalog extends DurableObject<Env> {
     const run = this.#run(runId);
     if (!run || run.state !== 'ingesting') return;
     this.#sql.exec(
-      "UPDATE runs SET state = 'crawling', total = ?, progress_at = ? WHERE id = ?",
+      "UPDATE runs SET state = 'crawling', total = ?, crawl_started_at = ?, progress_at = ? WHERE id = ?",
       total,
+      now(),
       now(),
       runId,
     );
@@ -308,7 +318,9 @@ export class Catalog extends DurableObject<Env> {
   async #startBuild(runId: number): Promise<void> {
     this.#sql.exec(
       `UPDATE runs SET state = 'building', layout_done = 0, cursor = NULL, tiles_total = 0, tiles_ready = 0,
-         progress_at = ? WHERE id = ?`,
+         build_started_at = COALESCE(build_started_at, ?), layout_done_at = NULL, progress_at = ?
+       WHERE id = ?`,
+      now(),
       now(),
       runId,
     );
@@ -579,10 +591,11 @@ export class Catalog extends DurableObject<Env> {
     }
     if (done) this.#sql.exec('DELETE FROM tiles WHERE run = ? AND idx >= ?', run.id, cursor.idx);
     this.#sql.exec(
-      `UPDATE runs SET cursor = ?, layout_done = ?, tiles_total = ?, progress_at = ?,
+      `UPDATE runs SET cursor = ?, layout_done = ?, layout_done_at = ?, tiles_total = ?, progress_at = ?,
          tiles_ready = (SELECT COUNT(*) FROM tiles WHERE run = ? AND idx < ? AND ready = 1) WHERE id = ?`,
       JSON.stringify(cursor),
       done ? 1 : 0,
+      done ? now() : null,
       cursor.idx,
       now(),
       run.id,
