@@ -18,13 +18,13 @@ body {
   white-space: nowrap;
 }
 
-/* ---- The map: a square grid of tiles, tile 0 in the middle, spiralling outward ---- */
+/* ---- The map: a grid of tiles, tile 0 at the top centre, later ones in arcs around it ---- */
 
 body:has(icon-map) {
   display: grid;
   min-height: 100vh;
-  /* Centre a map smaller than the window; a larger one scrolls from its top-left. */
-  place-content: safe center;
+  /* A map narrower than the window sits in the middle of it, at the top. */
+  place-content: start safe center;
 }
 
 icon-map {

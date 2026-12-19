@@ -180,6 +180,6 @@ export interface MapInfo {
   run: number | null;
   finished_at: number | null;
   icons: number;
-  /** Ordered by rank bucket; tile 0 is the centre of the map and later tiles spiral outward. */
+  /** Ordered by rank bucket; tile 0 is the top centre of the map and later tiles wrap around it in arcs; see layout.ts. */
   tiles: TileRef[];
 }

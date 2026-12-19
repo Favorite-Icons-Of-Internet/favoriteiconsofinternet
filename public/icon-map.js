@@ -4,16 +4,42 @@
  * - every icon becomes a real link (an image-map <area>) with a popover naming the site;
  * - the popover also shows the site's title, its social preview image, and every icon it
  *   has had with the date each was introduced;
- * - on maps too big to send as HTML, tiles outside the centre are added as they scroll
+ * - on maps too big to send as HTML, the tiles left out are added as they scroll
  *   into view.
  *
  * <site-search> is the search box: it suggests sites as you type, then centres the chosen
  * one, opens its popover and records it in the URL hash, so the link can be shared.
  *
- * Without JavaScript the centre of the map is still a plain grid of images.
+ * Without JavaScript the top of the map is still a plain grid of images.
  */
 
-/** Position of the n-th tile on the square spiral. Mirrors src/spiral.ts. */
+/** Tiles before arc `r`. These three mirror src/layout.ts, which explains the layout. */
+const before = (r) => r * (2 * r - 1);
+
+/** Position of the n-th tile: tile 0 at the top centre, later ones in arcs around it. */
+function arc(n) {
+  let r = Math.ceil((Math.sqrt(9 + 8 * n) - 3) / 4);
+  while (before(r) > n) r--;
+  while (before(r + 1) <= n) r++;
+  const k = n - before(r);
+  if (k === 4 * r) return [0, r];
+  const side = k % 2 === 0 ? -1 : 1;
+  const step = Math.floor(k / 2);
+  return step <= r ? [side * r, step] : [side * (2 * r - step), r];
+}
+
+/** Inverse of arc(): which tile sits at (x, y). */
+function arcIndex(x, y) {
+  const r = Math.max(Math.abs(x), y);
+  if (x === 0) return before(r) + 4 * r;
+  const step = Math.abs(x) === r ? y : 2 * r - Math.abs(x);
+  return before(r) + step * 2 + (x > 0 ? 1 : 0);
+}
+
+/**
+ * The square spiral that pages published before the arc layout use: tile 0 in the centre.
+ * Kept so such a page still works until it is rewritten.
+ */
 function spiral(n) {
   if (n === 0) return [0, 0];
   const ring = Math.ceil((Math.sqrt(n + 1) - 1) / 2);
@@ -53,6 +79,8 @@ class IconMap extends HTMLElement {
   #tile;
   // The grid holds only the rows and columns in use: the centre tile is #left columns
   // and #top rows in, and the grid is #cols by #rows tiles.
+  #place; // tile number to (x, y), and back
+  #index;
   #left;
   #top;
   #cols;
@@ -74,6 +102,8 @@ class IconMap extends HTMLElement {
     const border = Number(this.getAttribute('border')) || 0;
     this.#cell = this.#icon + border * 2;
     this.#tile = this.#cell * this.#grid;
+    [this.#place, this.#index] =
+      this.getAttribute('layout') === 'arc' ? [arc, arcIndex] : [spiral, spiralIndex];
     const style = getComputedStyle(this);
     const size = (name) => Number(style.getPropertyValue(name));
     if (style.getPropertyValue('--cols')) {
@@ -349,7 +379,7 @@ class IconMap extends HTMLElement {
         x++
       ) {
         if (this.#placed.has(this.#gridArea(x, y))) continue;
-        const tile = this.#manifest[spiralIndex(x, y)];
+        const tile = this.#manifest[this.#index(x, y)];
         if (tile) fragment.append(this.#createTile(x, y, tile[0], tile[1]));
       }
     }
@@ -380,7 +410,7 @@ class IconMap extends HTMLElement {
    * Returns false if the site is not where the search said (the map has since changed).
    */
   async show(result) {
-    const [x, y] = spiral(result.idx);
+    const [x, y] = this.#place(result.idx);
     const [column, row] = [x + this.#left, y + this.#top];
     if (column < 0 || column >= this.#cols || row < 0 || row >= this.#rows) return false;
     let img = this.#placed.get(this.#gridArea(x, y));
