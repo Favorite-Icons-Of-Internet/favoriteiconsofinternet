@@ -22,7 +22,7 @@ const MAP_PATH = '/new';
  * Part of the script and stylesheet addresses. Raise it when a page's HTML only works
  * with the new script or styles, so a browser never pairs it with older copies it holds.
  */
-const ASSETS_VERSION = 3;
+const ASSETS_VERSION = 4;
 
 const HTML = { 'content-type': 'text/html; charset=utf-8' };
 /**
@@ -173,7 +173,7 @@ ${centre}
   return layout(
     env,
     'Favorite Icons of Internet',
-    '<base target="_blank">\n<script type="module" src="/icon-map.js?v=${ASSETS_VERSION}"></script>',
+    `<base target="_blank">\n<script type="module" src="/icon-map.js?v=${ASSETS_VERSION}"></script>`,
     body,
   );
 }

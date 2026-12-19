@@ -455,6 +455,7 @@ class SiteSearch extends HTMLElement {
     this.hidden = false;
 
     this.#input.addEventListener('input', (event) => {
+      if (this.#input.value === '') this.#forget();
       // Picking a suggestion fires "input" without a typed character.
       const picked = this.#results.find((result) => result.domain === this.#input.value);
       if (picked && event.inputType !== 'insertText') return this.#go(picked);
@@ -508,6 +509,12 @@ class SiteSearch extends HTMLElement {
     if (shown && decodeURIComponent(location.hash.slice(1)) !== result.domain) {
       history.replaceState(null, '', `#${encodeURIComponent(result.domain)}`);
     }
+  }
+
+  /** The box was emptied: the address no longer names a site. */
+  #forget() {
+    this.#status.value = '';
+    if (location.hash) history.replaceState(null, '', location.pathname + location.search);
   }
 
   /** A link such as /#example.com opens on that site with the box filled in. */
