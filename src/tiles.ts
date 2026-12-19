@@ -122,6 +122,9 @@ export async function renderOgImage(env: Env, iconKeys: string[]): Promise<void>
   const jpeg = image.get_bytes_jpeg(82);
   image.free();
   await env.BUCKET.put('og/image.jpg', jpeg, {
-    httpMetadata: { contentType: 'image/jpeg', cacheControl: 'public, max-age=86400' },
+    httpMetadata: {
+      contentType: 'image/jpeg',
+      cacheControl: 'public, max-age=86400, stale-while-revalidate=604800',
+    },
   });
 }
