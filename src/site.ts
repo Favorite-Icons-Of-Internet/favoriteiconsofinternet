@@ -289,6 +289,36 @@ export async function publishPage(env: Env): Promise<void> {
       { httpMetadata: { contentType: 'application/json', cacheControl: PAGE_CACHE } },
     ),
   ]);
+  await purgeEdge(env, ['/', MAP_PATH, '/map.json']);
+}
+
+/**
+ * Removes pages from the edge cache everywhere, so a newly published map is seen at once.
+ * (The Worker's own cache.delete() only reaches the data centre it runs in.) Returns
+ * whether Cloudflare accepted the purge; without a token it does nothing.
+ */
+async function purgeEdge(env: Env, paths: string[]): Promise<boolean> {
+  if (!env.CACHE_PURGE_TOKEN || !env.ZONE_ID) return false;
+  const files = [...new Set(paths)].map((path) => `https://${env.SITE_HOSTNAME}${path}`);
+  try {
+    const response = await fetch(
+      `https://api.cloudflare.com/client/v4/zones/${env.ZONE_ID}/purge_cache`,
+      {
+        method: 'POST',
+        headers: {
+          authorization: `Bearer ${env.CACHE_PURGE_TOKEN}`,
+          'content-type': 'application/json',
+        },
+        body: JSON.stringify({ files }),
+      },
+    );
+    if (!response.ok) console.error('edge purge refused', response.status, await response.text());
+    else console.log('edge purge accepted', files.join(' '));
+    return response.ok;
+  } catch (error) {
+    console.error('edge purge failed', String(error));
+    return false;
+  }
 }
 
 async function serveObject(env: Env, key: string): Promise<Response> {
