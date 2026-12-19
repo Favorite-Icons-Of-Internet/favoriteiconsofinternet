@@ -292,9 +292,11 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   const home = await page.text();
   expect(home).toContain(`/tiles/${third.tiles[1].sig}.avif`);
   expect(home.match(/<img /g)).toHaveLength(3);
-  // Three tiles make one row: the first in the middle, the next two either side of it.
-  expect(home).toContain('--cols:3;--rows:1;--left:1;--top:0');
-  expect(home).toContain('style="grid-area:1/2"');
+  // Tiles are listed in rank order and left to flow; the page fixes no columns or places.
+  const listed = [...home.matchAll(/data-tile="([^"]+)"/g)].map((match) => match[1]);
+  const current = (await testEnv.CATALOG.getByName('catalog').getMap()) as MapInfo;
+  expect(listed).toEqual(current.tiles.map((tile) => tile.sig));
+  expect(home).not.toContain('grid-area');
   const icon = await get(`/icons/${top5.history[0].icon}.png`);
   expect(icon.headers.get('content-type')).toBe('image/png');
   expect(new Uint8Array(await icon.arrayBuffer()).subarray(1, 4)).toEqual(
@@ -322,6 +324,7 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   expect((await tileHosts(found[0].sig))[top5At.cell]).toBe('top5.test');
   expect(await (await get('/api/search?q=next3.test')).json()).toEqual([]); // no longer on the map
   expect(home).toContain('<site-search hidden>');
+  expect(home).toMatch(/icon-map\.js\?v=\d+"/);
   expect((await get('/stats')).status).toBe(200);
   expect(await (await get('/stats')).text()).toMatch(/crawl-progress\.js\?v=\d+"/);
   // Every crawl is kept, newest first, with its own breakdown.

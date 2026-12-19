@@ -185,6 +185,6 @@ export interface MapInfo {
   run: number | null;
   finished_at: number | null;
   icons: number;
-  /** Ordered by rank bucket; tile 0 is the top centre of the map and later tiles wrap around it in arcs; see layout.ts. */
+  /** Ordered by rank bucket; the page shows them left to right, top to bottom. */
   tiles: TileRef[];
 }

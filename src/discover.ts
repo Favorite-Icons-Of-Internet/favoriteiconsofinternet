@@ -24,6 +24,72 @@ export function cleanText(raw: string, max: number): string | null {
   return text.length > max ? text.slice(0, max - 1).trimEnd() + '…' : text;
 }
 
+/** How much of a page is searched for a `<meta>` that names its encoding, as browsers do. */
+const CHARSET_SCAN_BYTES = 1024;
+
+function knownEncoding(label: string | undefined): string | null {
+  if (!label) return null;
+  try {
+    const encoding = new TextDecoder(label.trim()).encoding;
+    // A page read as bytes that says it is UTF-16 is mistaken; browsers read it as UTF-8.
+    return encoding.startsWith('utf-16') ? 'utf-8' : encoding;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * The encoding a page's bytes are in, decided as browsers do: a byte-order mark, then the
+ * Content-Type header, then a `<meta>` near the top of the page; UTF-8 when nothing says.
+ */
+export function sniffEncoding(head: Uint8Array, contentType: string): string {
+  if (head[0] === 0xef && head[1] === 0xbb && head[2] === 0xbf) return 'utf-8';
+  if (head[0] === 0xff && head[1] === 0xfe) return 'utf-16le';
+  if (head[0] === 0xfe && head[1] === 0xff) return 'utf-16be';
+  const fromHeader = knownEncoding(/charset\s*=\s*["']?([^"';\s]+)/i.exec(contentType)?.[1]);
+  if (fromHeader) return fromHeader;
+  const start = new TextDecoder('windows-1252').decode(head.subarray(0, CHARSET_SCAN_BYTES));
+  for (const meta of start.matchAll(/<meta\s[^>]*>/gi)) {
+    const label = /charset\s*=\s*["']?\s*([^"'\s;/>]+)/i.exec(meta[0])?.[1];
+    const fromMeta = knownEncoding(label);
+    if (fromMeta) return fromMeta;
+  }
+  return 'utf-8';
+}
+
+/** A page's body as UTF-8 bytes, whatever encoding the site sent it in. */
+export async function utf8Body(response: Response): Promise<ReadableStream<Uint8Array>> {
+  const reader = response.body!.getReader();
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  while (size < CHARSET_SCAN_BYTES) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    chunks.push(value);
+    size += value.byteLength;
+  }
+  const head = new Uint8Array(size);
+  chunks.reduce((at, chunk) => (head.set(chunk, at), at + chunk.byteLength), 0);
+  const encoding = sniffEncoding(head, response.headers.get('content-type') ?? '');
+  const bytes = new ReadableStream<Uint8Array>({
+    start(controller) {
+      if (size > 0) controller.enqueue(head);
+    },
+    async pull(controller) {
+      const { done, value } = await reader.read();
+      if (done) controller.close();
+      else controller.enqueue(value);
+    },
+    cancel(reason) {
+      return reader.cancel(reason);
+    },
+  });
+  if (encoding === 'utf-8') return bytes;
+  return bytes
+    .pipeThrough(new TextDecoderStream(encoding) as unknown as TransformStream<Uint8Array, string>)
+    .pipeThrough(new TextEncoderStream());
+}
+
 interface IconLink {
   href: string;
   score: number;
@@ -128,7 +194,12 @@ export async function discoverIcons(
             inBody = true;
           },
         });
-      const reader = rewriter.transform(response).body!.getReader();
+      // The parser reads UTF-8, so pages in other encodings (Shift_JIS, windows-1251, …)
+      // are converted first; otherwise their titles come out as nonsense.
+      const page8 = new Response(await utf8Body(response), {
+        headers: { 'content-type': 'text/html; charset=utf-8' },
+      });
+      const reader = rewriter.transform(page8).body!.getReader();
       let read = 0;
       while (!inBody && read < MAX_HTML_BYTES) {
         const { done, value } = await reader.read();

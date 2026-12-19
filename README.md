@@ -47,9 +47,9 @@ of the same domain count once.
 
 ### The map
 
-- Every icon is the same size. Tiles hold 10 × 10 icons; tile 0 is at the top centre and
-  later tiles wrap around it in arcs, like the bands of a rainbow, so rank falls as you
-  move away from the top centre and the map only grows sideways and downward.
+- Every icon is the same size. Tiles hold 10 × 10 icons and run in rank order, left to
+  right and top to bottom, as many across as the window is wide: the top sites are at
+  the top of the page and rank falls as you scroll down.
 - **Sites keep their place, and the map has no gaps.** The map is one long line of
   cells, 100 to a tile. Each rank bucket has one unbroken stretch of it, as long as the
   number of its sites that have an icon, so a tile at a boundary holds sites from two

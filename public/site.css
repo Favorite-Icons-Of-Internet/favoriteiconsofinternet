@@ -18,23 +18,30 @@ body {
   white-space: nowrap;
 }
 
-/* ---- The map: a grid of tiles, tile 0 at the top centre, later ones in arcs around it ---- */
+/* ---- The map: tiles in rank order, left to right and top to bottom ---- */
 
 body:has(icon-map) {
-  display: grid;
-  min-height: 100vh;
-  /* A map narrower than the window sits in the middle of it, at the top. */
-  place-content: start safe center;
+  /* Room for the search box, so it covers no icons until the map is scrolled. */
+  padding-top: 54px;
 }
 
 icon-map {
   display: grid;
-  /* --side: pages published before the grid was trimmed to the tiles in use */
-  grid-template-columns: repeat(var(--cols, var(--side)), var(--tile));
-  grid-template-rows: repeat(var(--rows, var(--side)), var(--tile));
+  /*
+   * As many tiles across as the window shows, counting one that only partly fits: the
+   * map has no blank strip down its right side, and the page scrolls sideways a little.
+   */
+  width: round(up, 100vw, var(--tile));
+  grid-template-columns: repeat(auto-fill, var(--tile));
+  grid-auto-rows: var(--tile);
   position: relative;
   font-size: 0;
   line-height: 0;
+}
+
+/* The links for a tile sit after its image; they must not take a place in the grid. */
+icon-map map {
+  position: absolute;
 }
 
 icon-map img[data-tile] {
@@ -89,7 +96,6 @@ site-search input {
 
 .icon-popover {
   position: fixed;
-  anchor-name: --icon-popover;
   position-anchor: --shown-icon;
   /* Below the icon and centred on it; if that does not fit, above, then to a side. */
   position-area: bottom;
@@ -110,46 +116,45 @@ site-search input {
 }
 
 /*
- * A small triangle from the popover to its icon. There is one for each side the popover
- * can be on; each fills the gap between the icon and the popover on that side, so the
- * three that do not apply have no size and are not seen.
+ * A small triangle from the popover to its icon, filling the gap between them. The script
+ * sets data-side to the side of the icon the popover is on.
  */
 .icon-popover .pointer {
   position: fixed;
-  /* Naming the icon as the default anchor keeps the pointer right while the page scrolls. */
+  /* Tied to the icon, not the popover, so it stays right while the page scrolls. */
   position-anchor: --shown-icon;
   background: rgb(0 0 0 / 0.85);
 }
 
-.icon-popover .pointer.up {
-  top: calc(anchor(--shown-icon bottom) + 3px);
-  bottom: anchor(--icon-popover top);
-  left: anchor(--shown-icon left);
-  right: anchor(--shown-icon right);
+.icon-popover[data-side='below'] .pointer {
+  top: calc(anchor(bottom) + 3px);
+  left: anchor(left);
+  right: anchor(right);
+  height: 7px;
   clip-path: polygon(50% 0, calc(50% + 7px) 100%, calc(50% - 7px) 100%);
 }
 
-.icon-popover .pointer.down {
-  top: anchor(--icon-popover bottom);
-  bottom: calc(anchor(--shown-icon top) + 3px);
-  left: anchor(--shown-icon left);
-  right: anchor(--shown-icon right);
+.icon-popover[data-side='above'] .pointer {
+  bottom: calc(anchor(top) + 3px);
+  left: anchor(left);
+  right: anchor(right);
+  height: 7px;
   clip-path: polygon(50% 100%, calc(50% - 7px) 0, calc(50% + 7px) 0);
 }
 
-.icon-popover .pointer.left {
-  top: anchor(--shown-icon top);
-  bottom: anchor(--shown-icon bottom);
-  left: calc(anchor(--shown-icon right) + 3px);
-  right: anchor(--icon-popover left);
+.icon-popover[data-side='right'] .pointer {
+  top: anchor(top);
+  bottom: anchor(bottom);
+  left: calc(anchor(right) + 3px);
+  width: 7px;
   clip-path: polygon(0 50%, 100% calc(50% - 7px), 100% calc(50% + 7px));
 }
 
-.icon-popover .pointer.right {
-  top: anchor(--shown-icon top);
-  bottom: anchor(--shown-icon bottom);
-  left: anchor(--icon-popover right);
-  right: calc(anchor(--shown-icon left) + 3px);
+.icon-popover[data-side='left'] .pointer {
+  top: anchor(top);
+  bottom: anchor(bottom);
+  right: calc(anchor(left) + 3px);
+  width: 7px;
   clip-path: polygon(100% 50%, 0 calc(50% - 7px), 0 calc(50% + 7px));
 }
 
@@ -157,6 +162,19 @@ site-search input {
   display: flex;
   align-items: center;
   gap: 8px;
+  max-width: 320px;
+}
+
+/* A long site name is cut short with an ellipsis; the close button stays in view. */
+.icon-popover .name {
+  overflow: hidden;
+  min-width: 0;
+  text-overflow: ellipsis;
+}
+
+.icon-popover .sprite,
+.icon-popover button {
+  flex: none;
 }
 
 .icon-popover .sprite {
@@ -183,15 +201,23 @@ site-search input {
 }
 
 .icon-popover .title {
+  /* Two lines at most; the rest of a long title is cut short with an ellipsis. */
+  display: -webkit-box;
+  overflow: hidden;
   max-width: 320px;
   margin: 8px 0 0;
   white-space: normal;
+  overflow-wrap: anywhere;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
 }
 
 .icon-popover .preview {
   display: block;
   max-width: 320px;
-  max-height: 168px;
+  /* Smaller on a short screen, so the popover fits below (or above) an icon in the middle. */
+  max-height: min(168px, calc(50dvh - 190px));
   margin-top: 8px;
   border-radius: 2px;
 }
