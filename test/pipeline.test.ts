@@ -1,7 +1,7 @@
 import { env, runDurableObjectAlarm } from 'cloudflare:test';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import worker from '../src/index';
-import type { Env, MapInfo, SiteInfo, WorkMessage } from '../src/types';
+import type { CellDetails, Env, MapInfo, SiteInfo, WorkMessage } from '../src/types';
 
 const testEnv = env as unknown as Env;
 
@@ -200,7 +200,7 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
 
   // ---- Fourth crawl: the site flips back to an icon it has used before ----
   sites.get('top5.test')!.fill = '#00aa00';
-  await crawl(queued);
+  const fourth = await crawl(queued);
   top5 = (await catalog.getSite('top5.test')) as SiteInfo;
   expect(top5.history).toHaveLength(2);
   expect(top5.history.map((entry) => entry.current)).toEqual([true, false]);
@@ -219,8 +219,17 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   expect(new Uint8Array(await icon.arrayBuffer()).subarray(1, 4)).toEqual(
     new TextEncoder().encode('PNG'),
   );
-  const site = (await (await get('/api/site?host=www.top5.test')).json()) as SiteInfo;
-  expect(site.history).toHaveLength(2);
+  // The page, its tile list and the popover details are finished files: no catalog needed.
+  expect(home).toContain(`data-details="${fourth.tiles[1].dsig}"`);
+  const tileList = (await (await get('/map.json')).json()) as { tiles: [string, string][] };
+  expect(tileList.tiles).toEqual(fourth.tiles.map((tile) => [tile.sig, tile.dsig]));
+  const details = (await (
+    await get(`/details/${fourth.tiles[top5At.tile].dsig}.json`)
+  ).json()) as CellDetails[];
+  const [title, , icons] = details[top5At.cell];
+  expect(title).toBe(top5.title);
+  expect(icons.map(([icon]) => icon)).toEqual(top5.history.map((entry) => entry.icon));
+  expect(icons.map(([, , last]) => last === null)).toEqual([true, false]); // back on its first icon
   const found = (await (await get('/api/search?q=TOP5')).json()) as {
     domain: string;
     host: string;

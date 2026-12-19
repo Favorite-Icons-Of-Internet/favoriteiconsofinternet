@@ -1,7 +1,7 @@
 import { CELL_SIZE, OG_HEIGHT, OG_WIDTH } from './constants';
 import { crawlBatch } from './crawl';
 import { ingest } from './ingest';
-import { handleRequest } from './site';
+import { handleRequest, publishPage } from './site';
 import { renderOgImage, renderTile } from './tiles';
 import type { Env, WorkMessage } from './types';
 
@@ -27,6 +27,9 @@ async function handleMessage(env: Env, message: WorkMessage): Promise<void> {
       await renderOgImage(env, await catalog.topIcons(count));
       break;
     }
+    case 'page':
+      await publishPage(env);
+      break;
     case 'gc':
       await env.BUCKET.delete(message.keys);
       break;

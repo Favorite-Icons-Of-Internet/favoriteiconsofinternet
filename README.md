@@ -55,6 +55,12 @@ of the same domain count once.
 - A tile is named after a hash of its contents, so it is re-rendered only when one of its
   own cells changes, and is cached forever. If nothing in a tile changed, nothing is
   rendered or uploaded for it.
+- **The map is a set of finished files.** When a crawl is published, the Worker writes the
+  page (`site/index.html`), its tile list (`site/map.json`) and, for each tile, a details
+  file (`details/<hash>.json`: every site's title, preview image and icon history) to R2.
+  Viewing the map and opening popovers reads only those files; the Durable Object is
+  used by search, the stats page and the crawl itself. After a deploy that changes the
+  page's HTML, press "Rewrite the map page" on `/stats` (or `POST /admin/page`).
 - Sites with no usable icon are not on the map. Cells freed mid-tile stay empty until a
   newcomer arrives, and the last tile of each bucket is usually part-filled.
 
@@ -116,7 +122,8 @@ Designed so that a million sites fit inside the $5/month Workers Paid plan:
   waiting on other sites. The Durable Object only takes short batched reads and writes.
 - 50 sites travel in each queue message (queues bill per message).
 - Icons are stored once per distinct image; tiles once per distinct contents.
-- Pages and tiles are cached at the edge; the map page is rebuilt at most every 5 minutes.
+- The map page, tile list, tiles and popover details are static files in R2, cached at
+  the edge: visitors cost no Durable Object requests unless they search.
 
 ## Known limits
 

@@ -12,7 +12,7 @@ import {
   OG_WIDTH,
   TILE_SIZE,
 } from './constants';
-import { mapConcurrent } from './crawl';
+import { mapConcurrent } from './concurrent';
 import type { Env, TileEntry } from './types';
 
 let avifReady: Promise<unknown> | undefined;

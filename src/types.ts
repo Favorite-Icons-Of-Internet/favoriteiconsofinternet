@@ -82,6 +82,7 @@ export type WorkMessage =
   | { type: 'crawl'; run: number; targets: Target[] }
   | { type: 'tile'; run: number; idx: number; sig: string; entries: (TileEntry | null)[] }
   | { type: 'og'; run: number }
+  | { type: 'page' }
   | { type: 'gc'; keys: string[] };
 
 export type RunState = 'ingesting' | 'crawling' | 'building' | 'published' | 'failed';
@@ -123,17 +124,31 @@ export interface Snapshot {
 
 export interface TileRef {
   idx: number;
+  /** Names the tile's image and host list: tiles/<sig>.avif and tiles/<sig>.json. */
   sig: string;
+  /** Names the tile's popover details: details/<dsig>.json. */
+  dsig: string;
   n: number;
 }
+
+/**
+ * What the popover shows for one cell, as stored in a tile's details file:
+ * `[title, preview image URL, [[icon, introduced, last seen or null if current], …]]`.
+ */
+export type CellDetails = [
+  title: string | null,
+  preview: string | null,
+  icons: [string, number, number | null][],
+];
 
 export interface SearchResult {
   domain: string;
   /** As listed in the tile's host list. */
   host: string;
-  /** The tile's position on the map (0 is the centre) and its signature. */
+  /** The tile's position on the map (0 is the centre) and its file names. */
   idx: number;
   sig: string;
+  dsig: string;
 }
 
 export interface MapInfo {

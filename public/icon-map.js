@@ -53,10 +53,11 @@ class IconMap extends HTMLElement {
   #tile;
   #radius;
   #tileBase;
+  #detailsBase;
   #popover;
   #shown = null; // the <area> the popover describes
   #dismissed = null; // an <area> the reader just closed the popover on
-  #sites = new Map();
+  #details = new Map(); // details file name → promise of its contents
   #manifest = null;
   #placed = new Map(); // grid area → <img>
   #areas = new WeakMap(); // <img> → promise of its links
@@ -69,6 +70,7 @@ class IconMap extends HTMLElement {
     this.#tile = this.#cell * this.#grid;
     this.#radius = (Number(getComputedStyle(this).getPropertyValue('--side')) - 1) / 2;
     this.#tileBase = this.getAttribute('tile-base') || '/tiles/';
+    this.#detailsBase = this.getAttribute('details-base') || '/details/';
 
     this.#popover = document.createElement('div');
     this.#popover.className = 'icon-popover';
@@ -136,6 +138,7 @@ class IconMap extends HTMLElement {
       area.href = host.includes('://') ? host : `https://${host}`;
       area.alt = host.replace(/^www\./, '');
       area.dataset.host = host;
+      area.dataset.cell = index;
       area.dataset.left = left;
       area.dataset.top = top;
       map.append(area);
@@ -195,24 +198,39 @@ class IconMap extends HTMLElement {
     const rect = img.getBoundingClientRect();
     const iconRect = new DOMRect(rect.left + left, rect.top + top, this.#icon, this.#icon);
     this.#place(iconRect);
-    this.#showDetails(area, iconRect);
+    this.#showDetails(area, img, iconRect);
   }
 
-  /** Adds the site's title, preview image and icon history once the pointer has settled. */
-  async #showDetails(area, iconRect) {
-    const host = area.dataset.host;
-    // A short pause, so sweeping the pointer across the map does not ask about every site.
-    if (!this.#sites.has(host)) await new Promise((resolve) => setTimeout(resolve, 250));
+  /**
+   * Adds the site's title, preview image and icon history once the pointer has settled.
+   * They come from one static file per tile, fetched the first time one of its icons is
+   * opened.
+   */
+  async #showDetails(area, img, iconRect) {
+    const file = img.dataset.details;
+    if (!file) return;
+    // A short pause, so sweeping the pointer across the map does not fetch every tile's file.
+    if (!this.#details.has(file)) await new Promise((resolve) => setTimeout(resolve, 250));
     if (this.#shown !== area) return;
-    if (!this.#sites.has(host)) {
-      this.#sites.set(
-        host,
-        fetch(`/api/site?host=${encodeURIComponent(host)}`)
-          .then((response) => (response.ok ? response.json() : null))
-          .catch(() => null),
+    if (!this.#details.has(file)) {
+      this.#details.set(
+        file,
+        fetch(`${this.#detailsBase}${file}.json`)
+          .then((response) => (response.ok ? response.json() : []))
+          .catch(() => []),
       );
     }
-    const site = await this.#sites.get(host);
+    const cell = (await this.#details.get(file))[Number(area.dataset.cell)];
+    const site = cell && {
+      title: cell[0],
+      preview: cell[1],
+      history: cell[2].map(([icon, first, last]) => ({
+        icon,
+        first_seen: first,
+        last_seen: last,
+        current: last === null,
+      })),
+    };
     if (this.#shown !== area || !site) return;
     const place = () => this.#shown === area && this.#place(iconRect);
 
@@ -328,8 +346,8 @@ class IconMap extends HTMLElement {
         x++
       ) {
         if (this.#placed.has(this.#gridArea(x, y))) continue;
-        const sig = this.#manifest[spiralIndex(x, y)];
-        if (sig) fragment.append(this.#createTile(x, y, sig));
+        const tile = this.#manifest[spiralIndex(x, y)];
+        if (tile) fragment.append(this.#createTile(x, y, tile[0], tile[1]));
       }
     }
     this.append(fragment);
@@ -339,9 +357,10 @@ class IconMap extends HTMLElement {
     return `${y + this.#radius + 1}/${x + this.#radius + 1}`;
   }
 
-  #createTile(x, y, sig) {
+  #createTile(x, y, sig, details) {
     const img = document.createElement('img');
     img.dataset.tile = sig;
+    img.dataset.details = details;
     img.width = img.height = this.#tile;
     img.alt = '';
     img.style.gridArea = this.#gridArea(x, y);
@@ -361,7 +380,7 @@ class IconMap extends HTMLElement {
     if (Math.max(Math.abs(x), Math.abs(y)) > this.#radius) return false;
     let img = this.#placed.get(this.#gridArea(x, y));
     if (!img) {
-      img = this.#createTile(x, y, result.sig);
+      img = this.#createTile(x, y, result.sig, result.dsig);
       this.append(img);
     }
     await this.#addAreas(img);

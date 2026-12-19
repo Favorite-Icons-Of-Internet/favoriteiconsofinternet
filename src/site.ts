@@ -7,7 +7,6 @@ import {
   SSR_TILES,
   TILE_SIZE,
 } from './constants';
-import { domainOf } from './crux';
 import { spiral, spiralRadius } from './spiral';
 import { iconPng } from './tiles';
 import type { Env, MapInfo, RunInfo, RunRecord, Snapshot, TileRef } from './types';
@@ -67,6 +66,7 @@ function tileImg(env: Env, tile: TileRef, radius: number): string {
   const attributes = [
     `src="${esc(tileUrl(env, tile.sig, 'avif'))}"`,
     `data-tile="${esc(tile.sig)}"`,
+    `data-details="${esc(tile.dsig)}"`,
     `width="${TILE_SIZE}" height="${TILE_SIZE}"`,
     `style="grid-area:${y + radius + 1}/${x + radius + 1}"`,
     `alt="${tile.n} site icons, tile ${tile.idx + 1}"`,
@@ -106,7 +106,7 @@ function mapPage(env: Env, map: MapInfo): string {
 </form>
 </site-search>
 <icon-map grid="${GRID_SIZE}" icon="${ICON_SIZE}" border="${BORDER_SIZE}" tiles="${map.tiles.length}"
-  ${map.tiles.length > SSR_TILES ? 'manifest="/map.json"' : ''} tile-base="${esc(env.TILE_BASE_URL.replace(/\/$/, ''))}/tiles/"
+  ${map.tiles.length > SSR_TILES ? 'manifest="/map.json"' : ''} tile-base="${esc(env.TILE_BASE_URL.replace(/\/$/, ''))}/tiles/" details-base="${esc(env.TILE_BASE_URL.replace(/\/$/, ''))}/details/"
   style="--side:${side};--tile:${TILE_SIZE}px">
 ${images}
 </icon-map>
@@ -213,6 +213,7 @@ ${LIMITS.map((limit) => `<option value="${limit}"${limit === preferred ? ' selec
 <label>Admin token <input type="password" name="token" required autocomplete="current-password"></label>
 <label class="check"><input type="checkbox" name="force" value="1"> Abandon a crawl already in progress</label>
 <button>Start crawl</button>
+<button formaction="/admin/page">Rewrite the map page</button>
 </form>`;
 }
 
@@ -225,6 +226,7 @@ function statsPage(env: Env, snapshot: Snapshot, runs: RunRecord[], url: URL): s
     forbidden: 'That admin token is not right.',
     limit: 'Choose how many sites to crawl.',
     busy: 'A crawl is already in progress; it was left running.',
+    page: 'The map page is being rewritten from the published crawl.',
   };
   const body = `<main class="page">
 <h1>Crawl statistics</h1>
@@ -246,12 +248,41 @@ ${startForm(env, messages[url.searchParams.get('error') ?? ''] ?? null)}
   );
 }
 
+/**
+ * Writes the map page and its tile list to R2 as finished files. Runs once per published
+ * crawl (and on request from /stats), so viewing the map never touches the Durable Object.
+ */
+export async function publishPage(env: Env): Promise<void> {
+  const map = (await env.CATALOG.getByName('catalog').getMap()) as MapInfo;
+  if (map.tiles.length === 0) return;
+  const preload = map.tiles
+    .slice(0, HIGH_PRIORITY_TILES)
+    .map((tile) => `<${tileUrl(env, tile.sig, 'avif')}>; rel=preload; as=image; fetchpriority=high`)
+    .join(', ');
+  await Promise.all([
+    env.BUCKET.put('site/index.html', mapPage(env, map), {
+      httpMetadata: { contentType: HTML['content-type'], cacheControl: PAGE_CACHE },
+      customMetadata: { link: preload },
+    }),
+    env.BUCKET.put(
+      'site/map.json',
+      JSON.stringify({
+        run: map.run,
+        icons: map.icons,
+        tiles: map.tiles.map((tile) => [tile.sig, tile.dsig]),
+      }),
+      { httpMetadata: { contentType: 'application/json', cacheControl: PAGE_CACHE } },
+    ),
+  ]);
+}
+
 async function serveObject(env: Env, key: string): Promise<Response> {
   const object = await env.BUCKET.get(key);
   if (!object) return new Response('Not found', { status: 404 });
   const headers = new Headers();
   object.writeHttpMetadata(headers);
   headers.set('etag', object.httpEtag);
+  if (object.customMetadata?.link) headers.set('link', object.customMetadata.link);
   return new Response(object.body, { headers });
 }
 
@@ -311,6 +342,24 @@ async function startCrawl(request: Request, env: Env, url: URL): Promise<Respons
   return back(run.id === before ? '?error=busy' : '');
 }
 
+/** Queues a rewrite of the static map page, for after a deploy that changes its template. */
+async function rebuildPage(request: Request, env: Env, url: URL): Promise<Response> {
+  const isForm = (request.headers.get('content-type') ?? '').includes('form');
+  const form = isForm ? await request.formData() : null;
+  const given = form
+    ? form.get('token')
+    : (request.headers.get('authorization') ?? '').replace(/^Bearer /, '');
+  if (!(await tokenMatches(env, typeof given === 'string' ? given : ''))) {
+    return form
+      ? Response.redirect(`${url.origin}/stats?error=forbidden`, 303)
+      : new Response('Forbidden', { status: 403 });
+  }
+  await env.QUEUE.send({ type: 'page' });
+  return form
+    ? Response.redirect(`${url.origin}/stats?error=page`, 303)
+    : Response.json({ queued: true });
+}
+
 export async function handleRequest(
   request: Request,
   env: Env,
@@ -322,6 +371,8 @@ export async function handleRequest(
 
   if (url.pathname === '/admin/run' && request.method === 'POST')
     return startCrawl(request, env, url);
+  if (url.pathname === '/admin/page' && request.method === 'POST')
+    return rebuildPage(request, env, url);
   if (url.pathname === '/ws') return catalog.fetch(request);
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response('Method not allowed', { status: 405 });
@@ -330,25 +381,17 @@ export async function handleRequest(
   switch (url.pathname) {
     case '/':
     case '/new':
+      // A finished file from R2; before the first crawl is published, a placeholder.
       return cached(here, ctx, async () => {
-        const map = await catalog.getMap();
-        const headers = new Headers({ ...HTML, 'cache-control': PAGE_CACHE });
-        for (const tile of map.tiles.slice(0, HIGH_PRIORITY_TILES)) {
-          headers.append(
-            'link',
-            `<${tileUrl(env, tile.sig, 'avif')}>; rel=preload; as=image; fetchpriority=high`,
-          );
-        }
-        return new Response(mapPage(env, map), { headers });
+        const page = await serveObject(env, 'site/index.html');
+        if (page.ok) return page;
+        const empty: MapInfo = { run: null, finished_at: null, icons: 0, tiles: [] };
+        return new Response(mapPage(env, empty), {
+          headers: { ...HTML, 'cache-control': 'public, max-age=60' },
+        });
       });
     case '/map.json':
-      return cached(here, ctx, async () => {
-        const map = await catalog.getMap();
-        return Response.json(
-          { run: map.run, icons: map.icons, tiles: map.tiles.map((tile) => tile.sig) },
-          { headers: { 'cache-control': PAGE_CACHE } },
-        );
-      });
+      return cached(here, ctx, () => serveObject(env, 'site/map.json'));
     case '/stats': {
       const [snapshot, runs] = await Promise.all([catalog.snapshot(), catalog.listRuns()]);
       return new Response(statsPage(env, snapshot, runs, url), {
@@ -373,17 +416,6 @@ export async function handleRequest(
       Response.json(await catalog.search(query), { headers: { 'cache-control': PAGE_CACHE } }),
     );
   }
-  if (url.pathname === '/api/site') {
-    // Title, preview image URL and icon history for one site; fetched when its popover opens.
-    const host = url.searchParams.get('host') ?? '';
-    const domain = domainOf(host.includes('://') ? host : `https://${host}`);
-    if (!domain) return new Response('Bad host', { status: 400 });
-    return cached(`${here}?host=${encodeURIComponent(domain)}`, ctx, async () =>
-      Response.json(await catalog.getSite(domain), {
-        headers: { 'cache-control': 'public, max-age=3600' },
-      }),
-    );
-  }
   const icon = /^\/icons\/([0-9a-f]{32})\.png$/.exec(url.pathname);
   if (icon) {
     return cached(here, ctx, async () => {
@@ -397,7 +429,7 @@ export async function handleRequest(
       });
     });
   }
-  if (/^\/tiles\/[0-9a-f]{16}\.(avif|json)$/.test(url.pathname)) {
+  if (/^\/(tiles\/[0-9a-f]{16}\.(avif|json)|details\/[0-9a-f]{16}\.json)$/.test(url.pathname)) {
     return cached(here, ctx, () => serveObject(env, url.pathname.slice(1)));
   }
   return new Response('Not found', { status: 404 });

@@ -1,8 +1,10 @@
 import { DurableObject } from 'cloudflare:workers';
-import { ICONS_PER_TILE } from './constants';
+import { mapConcurrent } from './concurrent';
+import { FETCH_CONCURRENCY, ICONS_PER_TILE } from './constants';
 import { hostOf } from './crux';
 import { hex64 } from './hash';
 import type {
+  CellDetails,
   CrawlResult,
   Env,
   SiteInfo,
@@ -97,9 +99,11 @@ CREATE TABLE IF NOT EXISTS tiles (
   n INTEGER NOT NULL,
   ready INTEGER NOT NULL DEFAULT 0,
   tile_id INTEGER NOT NULL,
+  dsig TEXT NOT NULL,
   PRIMARY KEY (run, idx)
 ) WITHOUT ROWID;
 CREATE INDEX IF NOT EXISTS tiles_sig ON tiles (sig);
+CREATE INDEX IF NOT EXISTS tiles_dsig ON tiles (dsig);
 CREATE INDEX IF NOT EXISTS tiles_tile ON tiles (tile_id, run);
 `;
 
@@ -594,11 +598,20 @@ export class Catalog extends DurableObject<Env> {
       EMIT_PER_STEP,
     );
     const messages: WorkMessage[] = [];
+    const uploads: { key: string; body: string }[] = [];
+    const rowsToInsert: (string | number)[][] = [];
     for (const tile of tiles) {
       cursor.bucket = tile.bucket;
       cursor.id = tile.id;
-      const rows = this.#all<{ cell: number; origin: string; icon: string }>(
-        'SELECT slot_cell AS cell, origin, icon FROM origins WHERE slot_tile = ?',
+      const rows = this.#all<{
+        cell: number;
+        domain: string;
+        origin: string;
+        icon: string;
+        title: string | null;
+        preview: string | null;
+      }>(
+        'SELECT slot_cell AS cell, domain, origin, icon, title, preview FROM origins WHERE slot_tile = ?',
         tile.id,
       );
       if (rows.length === 0) {
@@ -606,23 +619,63 @@ export class Catalog extends DurableObject<Env> {
         this.#sql.exec('DELETE FROM map_tiles WHERE id = ?', tile.id);
         continue;
       }
+      const history = new Map<string, [string, number, number][]>();
+      for (const h of this.#all<{
+        domain: string;
+        icon: string;
+        first_seen: number;
+        last_seen: number;
+      }>(
+        `SELECT history.domain, history.icon, history.first_seen, history.last_seen
+           FROM history JOIN origins ON origins.domain = history.domain
+          WHERE origins.slot_tile = ? ORDER BY history.first_seen, history.icon`,
+        tile.id,
+      )) {
+        if (!history.has(h.domain)) history.set(h.domain, []);
+        history.get(h.domain)!.push([h.icon, h.first_seen, h.last_seen]);
+      }
       const entries: (TileEntry | null)[] = new Array(ICONS_PER_TILE).fill(null);
-      for (const row of rows) entries[row.cell] = [hostOf(row.origin), row.icon];
+      const details: (CellDetails | null)[] = new Array(ICONS_PER_TILE).fill(null);
+      for (const row of rows) {
+        entries[row.cell] = [hostOf(row.origin), row.icon];
+        // The icon in use has no end date, so an unchanged site gives an unchanged file.
+        const icons = (history.get(row.domain) ?? []).map(
+          ([icon, first, last]): [string, number, number | null] => [
+            icon,
+            first,
+            icon === row.icon ? null : last,
+          ],
+        );
+        details[row.cell] = [row.title, row.preview, icons];
+      }
       const sig = hex64(TILE_FORMAT + JSON.stringify(entries));
+      const detailsJson = JSON.stringify(details);
+      const dsig = hex64(TILE_FORMAT + detailsJson);
       const ready = this.#one('SELECT 1 FROM tiles WHERE sig = ? AND ready = 1 LIMIT 1', sig)
         ? 1
         : 0;
-      this.#sql.exec(
-        'INSERT OR REPLACE INTO tiles (run, idx, sig, n, ready, tile_id) VALUES (?, ?, ?, ?, ?, ?)',
-        runId,
-        cursor.idx,
-        sig,
-        rows.length,
-        ready,
-        tile.id,
-      );
+      if (!this.#one('SELECT 1 FROM tiles WHERE dsig = ? LIMIT 1', dsig)) {
+        uploads.push({ key: `details/${dsig}.json`, body: detailsJson });
+      }
+      rowsToInsert.push([runId, cursor.idx, sig, rows.length, ready, tile.id, dsig]);
       if (!ready) messages.push({ type: 'tile', run: runId, idx: cursor.idx, sig, entries });
       cursor.idx++;
+    }
+    // Details are small and change rarely, so they are written here, not queued. A tile's
+    // row is recorded only once its details file exists.
+    await mapConcurrent(uploads, FETCH_CONCURRENCY, ({ key, body }) =>
+      this.env.BUCKET.put(key, body, {
+        httpMetadata: {
+          contentType: 'application/json',
+          cacheControl: 'public, max-age=31536000, immutable',
+        },
+      }),
+    );
+    for (const row of rowsToInsert) {
+      this.#sql.exec(
+        'INSERT OR REPLACE INTO tiles (run, idx, sig, n, ready, tile_id, dsig) VALUES (?, ?, ?, ?, ?, ?, ?)',
+        ...row,
+      );
     }
     await this.#enqueue(messages, 20);
     return tiles.length < EMIT_PER_STEP;
@@ -667,14 +720,19 @@ export class Catalog extends DurableObject<Env> {
       `SELECT DISTINCT sig FROM tiles WHERE run NOT IN (${keptList})
          AND sig NOT IN (SELECT sig FROM tiles WHERE run IN (${keptList}))`,
     );
+    const staleDetails = this.#all<{ dsig: string }>(
+      `SELECT DISTINCT dsig FROM tiles WHERE run NOT IN (${keptList})
+         AND dsig NOT IN (SELECT dsig FROM tiles WHERE run IN (${keptList}))`,
+    );
     this.#sql.exec(`DELETE FROM tiles WHERE run NOT IN (${keptList})`);
-    const messages: WorkMessage[] = [{ type: 'og', run: runId }];
-    for (let i = 0; i < stale.length; i += 250) {
-      const keys = stale
-        .slice(i, i + 250)
-        .flatMap(({ sig }) => [`tiles/${sig}.avif`, `tiles/${sig}.json`]);
-      messages.push({ type: 'gc', keys });
-    }
+    // The static page is written last, once everything it points at exists.
+    const messages: WorkMessage[] = [{ type: 'og', run: runId }, { type: 'page' }];
+    const keys = [
+      ...stale.flatMap(({ sig }) => [`tiles/${sig}.avif`, `tiles/${sig}.json`]),
+      ...staleDetails.map(({ dsig }) => `details/${dsig}.json`),
+    ];
+    for (let i = 0; i < keys.length; i += 500)
+      messages.push({ type: 'gc', keys: keys.slice(i, i + 500) });
     await this.#enqueue(messages, 10);
   }
 
@@ -761,7 +819,7 @@ export class Catalog extends DurableObject<Env> {
     const published = this.#publishedRun();
     if (!published) return { run: null, finished_at: null, icons: 0, tiles: [] };
     const tiles = this.#all<TileRef>(
-      'SELECT idx, sig, n FROM tiles WHERE run = ? ORDER BY idx',
+      'SELECT idx, sig, dsig, n FROM tiles WHERE run = ? ORDER BY idx',
       published.id,
     );
     return {
@@ -786,8 +844,8 @@ export class Catalog extends DurableObject<Env> {
       .replace(/^www\./, '')
       .replace(/\/.*$/, '');
     if (!published || !prefix) return [];
-    return this.#all<{ domain: string; origin: string; idx: number; sig: string }>(
-      `SELECT origins.domain, origins.origin, tiles.idx, tiles.sig
+    return this.#all<{ domain: string; origin: string; idx: number; sig: string; dsig: string }>(
+      `SELECT origins.domain, origins.origin, tiles.idx, tiles.sig, tiles.dsig
          FROM origins JOIN tiles ON tiles.tile_id = origins.slot_tile AND tiles.run = ?
         WHERE origins.domain >= ? AND origins.domain < ?
         ORDER BY origins.domain <> ?, origins.rank, origins.domain LIMIT ?`,
@@ -796,7 +854,13 @@ export class Catalog extends DurableObject<Env> {
       prefix + '\uffff',
       prefix,
       limit,
-    ).map((row) => ({ domain: row.domain, host: hostOf(row.origin), idx: row.idx, sig: row.sig }));
+    ).map((row) => ({
+      domain: row.domain,
+      host: hostOf(row.origin),
+      idx: row.idx,
+      sig: row.sig,
+      dsig: row.dsig,
+    }));
   }
 
   /** Icon keys of the top-ranked sites, in map order. */
