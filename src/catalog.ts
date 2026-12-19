@@ -2,7 +2,7 @@ import { DurableObject } from 'cloudflare:workers';
 import { mapConcurrent } from './concurrent';
 import { FETCH_CONCURRENCY, ICONS_PER_TILE } from './constants';
 import { hostOf } from './crux';
-import { hex64 } from './hash';
+import { hash64, hex64 } from './hash';
 import type {
   CellDetails,
   CrawlResult,
@@ -41,6 +41,7 @@ CREATE TABLE IF NOT EXISTS origins (
   error TEXT,
   icon TEXT,
   hue INTEGER,
+  shuffle INTEGER,
   source_hash TEXT,
   icon_url TEXT,
   etag TEXT,
@@ -54,8 +55,6 @@ CREATE TABLE IF NOT EXISTS origins (
   slot_cell INTEGER
 ) WITHOUT ROWID;
 CREATE UNIQUE INDEX IF NOT EXISTS origins_slot ON origins (slot_tile, slot_cell) WHERE slot_tile IS NOT NULL;
-CREATE INDEX IF NOT EXISTS origins_unplaced ON origins (run, rank, hue, domain)
-  WHERE icon IS NOT NULL AND slot_tile IS NULL;
 CREATE TABLE IF NOT EXISTS map_tiles (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   bucket INTEGER NOT NULL,
@@ -90,7 +89,8 @@ CREATE TABLE IF NOT EXISTS runs (
   cursor TEXT,
   attempts INTEGER NOT NULL DEFAULT 0,
   note TEXT,
-  stats TEXT
+  stats TEXT,
+  relayout INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS tiles (
   run INTEGER NOT NULL,
@@ -105,6 +105,25 @@ CREATE TABLE IF NOT EXISTS tiles (
 CREATE INDEX IF NOT EXISTS tiles_sig ON tiles (sig);
 CREATE INDEX IF NOT EXISTS tiles_dsig ON tiles (dsig);
 CREATE INDEX IF NOT EXISTS tiles_tile ON tiles (tile_id, run);
+`;
+
+/** Columns added after the first deploy; each fails harmlessly where it already exists. */
+const ADDED_COLUMNS = [
+  'ALTER TABLE origins ADD COLUMN shuffle INTEGER',
+  'ALTER TABLE runs ADD COLUMN relayout INTEGER NOT NULL DEFAULT 0',
+];
+
+/**
+ * Indexes on those columns. New sites are placed in a fixed, mixed-up order within their
+ * rank bucket (`shuffle`, a hash of the domain), so a tile is not a block of one colour.
+ * `hue` is kept for colour-sorted maps later.
+ */
+const INDEXES = `
+DROP INDEX IF EXISTS origins_unplaced;
+CREATE INDEX IF NOT EXISTS origins_unplaced_mixed ON origins (run, rank, shuffle, domain)
+  WHERE icon IS NOT NULL AND slot_tile IS NULL;
+CREATE INDEX IF NOT EXISTS origins_unshuffled ON origins (domain)
+  WHERE icon IS NOT NULL AND shuffle IS NULL;
 `;
 
 interface RunRow {
@@ -123,6 +142,7 @@ interface RunRow {
   tiles_total: number;
   tiles_ready: number;
   layout_done: number;
+  relayout: number;
   cursor: string | null;
   attempts: number;
   note: string | null;
@@ -180,6 +200,14 @@ export class Catalog extends DurableObject<Env> {
     super(ctx, env);
     this.#sql = ctx.storage.sql;
     this.#sql.exec(SCHEMA);
+    for (const statement of ADDED_COLUMNS) {
+      try {
+        this.#sql.exec(statement);
+      } catch {
+        // the column is already there
+      }
+    }
+    this.#sql.exec(INDEXES);
     ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair('ping', 'pong'));
   }
 
@@ -214,7 +242,11 @@ export class Catalog extends DurableObject<Env> {
   // ---- Run lifecycle ----------------------------------------------------------------
 
   /** Starts a crawl of the top `limit` origins, or returns the run already in progress. */
-  async startRun(limit: number, force = false): Promise<RunInfo> {
+  /**
+   * `relayout` gives every site a new place when this run builds its map, instead of
+   * keeping the places sites already have. Every tile is then rendered again.
+   */
+  async startRun(limit: number, force = false, relayout = false): Promise<RunInfo> {
     const newest = this.#newestRun();
     if (newest && newest.state !== 'published' && newest.state !== 'failed') {
       if (!force) return toInfo(newest);
@@ -222,10 +254,11 @@ export class Catalog extends DurableObject<Env> {
     }
     const time = now();
     const row = this.#one<{ id: number }>(
-      "INSERT INTO runs (state, lim, started_at, progress_at) VALUES ('ingesting', ?, ?, ?) RETURNING id",
+      "INSERT INTO runs (state, lim, started_at, progress_at, relayout) VALUES ('ingesting', ?, ?, ?, ?) RETURNING id",
       limit,
       time,
       time,
+      relayout ? 1 : 0,
     )!;
     await this.env.QUEUE.send({ type: 'ingest', run: row.id, limit });
     await this.ctx.storage.setAlarm(Date.now() + STALL_MS);
@@ -481,7 +514,7 @@ export class Catalog extends DurableObject<Env> {
       : { phase: 'release', bucket: -1, id: -1, idx: 0 };
     let done = false;
     if (cursor.phase === 'release') {
-      this.#releaseSlots(run.id);
+      this.#releaseSlots(run.id, run.relayout === 1);
       cursor.phase = 'assign';
     } else if (cursor.phase === 'assign') {
       if (this.#assignSlots(run.id) === 0) cursor.phase = 'emit';
@@ -512,7 +545,14 @@ export class Catalog extends DurableObject<Env> {
   }
 
   /** Frees the cells of sites that left the list, lost their icon, or changed rank bucket. */
-  #releaseSlots(runId: number): void {
+  #releaseSlots(runId: number, everything: boolean): void {
+    if (everything) {
+      this.#sql.exec(
+        'UPDATE origins SET slot_tile = NULL, slot_cell = NULL WHERE slot_tile IS NOT NULL',
+      );
+      this.#sql.exec('DELETE FROM map_tiles');
+      return;
+    }
     this.#sql.exec(
       `UPDATE origins SET slot_tile = NULL, slot_cell = NULL
         WHERE slot_tile IS NOT NULL
@@ -530,10 +570,20 @@ export class Catalog extends DurableObject<Env> {
    * order, so a freshly filled tile reads as a gradient. Returns how many were placed.
    */
   #assignSlots(runId: number): number {
+    // First give sites that have none their place in the mixed order.
+    const unshuffled = this.#all<{ domain: string }>(
+      'SELECT domain FROM origins WHERE icon IS NOT NULL AND shuffle IS NULL LIMIT ?',
+      ASSIGN_PER_STEP,
+    );
+    for (const { domain } of unshuffled) {
+      this.#sql.exec('UPDATE origins SET shuffle = ? WHERE domain = ?', hash64(domain)[0], domain);
+    }
+    if (unshuffled.length > 0) return unshuffled.length;
+
     const rows = this.#all<{ domain: string; rank: number }>(
       `SELECT domain, rank FROM origins
         WHERE run = ? AND icon IS NOT NULL AND slot_tile IS NULL
-        ORDER BY run, rank, hue, domain LIMIT ?`,
+        ORDER BY run, rank, shuffle, domain LIMIT ?`,
       runId,
       ASSIGN_PER_STEP,
     );

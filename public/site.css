@@ -31,8 +31,7 @@ icon-map {
   display: grid;
   grid-template-columns: repeat(var(--side), var(--tile));
   grid-template-rows: repeat(var(--side), var(--tile));
-  /* Room on every side, so even a site at the edge of the map can be brought to the centre. */
-  padding: 50vh 50vw;
+  position: relative;
   font-size: 0;
   line-height: 0;
 }
@@ -77,10 +76,27 @@ site-search input {
   text-decoration: none;
 }
 
+/* Marks the icon the popover describes; the popover is anchored to it. */
+.icon-anchor {
+  position: absolute;
+  border-radius: 3px;
+  outline: 2px solid #fff;
+  box-shadow: 0 0 0 4px rgb(0 0 0 / 0.6);
+  pointer-events: none;
+  anchor-name: --shown-icon;
+}
+
 .icon-popover {
   position: fixed;
-  inset: unset;
-  margin: 0;
+  anchor-name: --icon-popover;
+  position-anchor: --shown-icon;
+  /* Below the icon and centred on it; if that does not fit, above, then to a side. */
+  position-area: bottom;
+  position-try-fallbacks: flip-block, right, left;
+  inset: auto;
+  max-width: calc(100vw - 16px);
+  margin: 10px;
+  overflow: visible;
   padding: 0.75rem 1rem;
   border: 0;
   border-radius: 4px;
@@ -90,6 +106,50 @@ site-search input {
   line-height: 1.3;
   white-space: nowrap;
   box-shadow: 0 2px 4px rgb(0 0 0 / 0.2);
+}
+
+/*
+ * A small triangle from the popover to its icon. There is one for each side the popover
+ * can be on; each fills the gap between the icon and the popover on that side, so the
+ * three that do not apply have no size and are not seen.
+ */
+.icon-popover .pointer {
+  position: fixed;
+  /* Naming the icon as the default anchor keeps the pointer right while the page scrolls. */
+  position-anchor: --shown-icon;
+  background: rgb(0 0 0 / 0.85);
+}
+
+.icon-popover .pointer.up {
+  top: calc(anchor(--shown-icon bottom) + 3px);
+  bottom: anchor(--icon-popover top);
+  left: anchor(--shown-icon left);
+  right: anchor(--shown-icon right);
+  clip-path: polygon(50% 0, calc(50% + 7px) 100%, calc(50% - 7px) 100%);
+}
+
+.icon-popover .pointer.down {
+  top: anchor(--icon-popover bottom);
+  bottom: calc(anchor(--shown-icon top) + 3px);
+  left: anchor(--shown-icon left);
+  right: anchor(--shown-icon right);
+  clip-path: polygon(50% 100%, calc(50% - 7px) 0, calc(50% + 7px) 0);
+}
+
+.icon-popover .pointer.left {
+  top: anchor(--shown-icon top);
+  bottom: anchor(--shown-icon bottom);
+  left: calc(anchor(--shown-icon right) + 3px);
+  right: anchor(--icon-popover left);
+  clip-path: polygon(0 50%, 100% calc(50% - 7px), 100% calc(50% + 7px));
+}
+
+.icon-popover .pointer.right {
+  top: anchor(--shown-icon top);
+  bottom: anchor(--shown-icon bottom);
+  left: anchor(--icon-popover right);
+  right: calc(anchor(--shown-icon left) + 3px);
+  clip-path: polygon(100% 50%, 0 calc(50% - 7px), 0 calc(50% + 7px));
 }
 
 .icon-popover .current {

@@ -85,9 +85,9 @@ async function drain(queued: WorkMessage[]): Promise<void> {
   throw new Error('pipeline did not settle');
 }
 
-async function crawl(queued: WorkMessage[]): Promise<MapInfo> {
+async function crawl(queued: WorkMessage[], relayout = false): Promise<MapInfo> {
   const catalog = testEnv.CATALOG.getByName('catalog');
-  await catalog.startRun(5000);
+  await catalog.startRun(5000, false, relayout);
   await drain(queued);
   await drain(queued); // the social image and clean-up queued on publish
   const snapshot = await catalog.snapshot();
@@ -291,4 +291,22 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
     'https://example.test/admin?done=busy',
   );
   expect(statsHtml).not.toContain('<form');
+
+  // ---- A crawl that gives every site a new place ----
+  await drain(queued); // the crawl just started from the admin page
+  await drain(queued);
+  const before = (await catalog.getMap()) as MapInfo;
+  const again = await crawl(queued, true);
+  const placed = async (map: MapInfo) =>
+    (await Promise.all(map.tiles.map((tile) => tileHosts(tile.sig)))).map((hosts) =>
+      hosts.filter((host) => host !== null),
+    );
+  const [was, now] = [await placed(before), await placed(again)];
+  expect(now.flat().sort()).toEqual(was.flat().sort()); // the same sites, nobody lost
+  expect(again.icons).toBe(before.icons);
+  // Tiles are full again: only the last tile of each rank bucket may have empty cells.
+  expect(now.filter((hosts) => hosts.length < 100).length).toBeLessThanOrEqual(2);
+  // Within a bucket sites are mixed, not grouped by colour or name.
+  const firstTile = now[0].map((host) => host.replace(/^www\./, ''));
+  expect(firstTile).not.toEqual([...firstTile].sort());
 });

@@ -53,6 +53,10 @@ of the same domain count once.
   icon, and stays there. A tile belongs to one rank bucket. When a site leaves the list,
   loses its icon or changes bucket, its cell is freed and the next newcomer in that bucket
   takes it.
+- Within a bucket, newcomers are placed in a fixed mixed-up order (a hash of the domain),
+  so a tile is not a block of one colour or one letter. Each icon's hue is stored too, for
+  colour-sorted maps later. "Give every site a new place" on `/admin` lays the whole map
+  out again with the next crawl.
 - A tile is named after a hash of its contents, so it is re-rendered only when one of its
   own cells changes, and is cached forever. If nothing in a tile changed, nothing is
   rendered or uploaded for it.
