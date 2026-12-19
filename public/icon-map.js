@@ -201,7 +201,13 @@ class IconMap extends HTMLElement {
     current.className = 'current';
     current.append(sprite, name, close);
 
-    this.#popover.replaceChildren(current);
+    // One pointer per side the popover can be on; CSS shows the one that applies.
+    const pointers = ['up', 'down', 'left', 'right'].map((side) => {
+      const pointer = document.createElement('span');
+      pointer.className = `pointer ${side}`;
+      return pointer;
+    });
+    this.#popover.replaceChildren(...pointers, current);
     this.#shown = area;
     // The popover is placed by CSS anchor positioning, against this marker over the icon.
     this.#anchor.style.left = `${img.offsetLeft + left}px`;
