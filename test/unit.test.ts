@@ -1,6 +1,6 @@
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { readCruxList } from '../src/crux';
-import { cleanText } from '../src/discover';
+import { cleanText, discoverIcons, sniffEncoding } from '../src/discover';
 import { HashSet64, hex64 } from '../src/hash';
 import { fingerprint, similar, toThumbnail } from '../src/image';
 import { arc, arcBounds, arcOf } from '../src/layout';
@@ -218,5 +218,78 @@ describe('crawl phases', () => {
     const phases = runPhases(old, 5000);
     expect(phases.every((phase) => phase.state === 'done')).toBe(true);
     expect(phases.slice(1).map((phase) => phase.seconds)).toEqual([null, null, null]);
+  });
+});
+
+describe('page encodings', () => {
+  afterEach(() => vi.unstubAllGlobals());
+  const bytes = (text: string) => Uint8Array.from(text, (c) => c.charCodeAt(0));
+  // "シネマ" in Shift_JIS and in EUC-JP, "Привет" in windows-1251.
+  const sjis = '\x83\x56\x83\x6c\x83\x7d';
+  const eucjp = '\xa5\xb7\xa5\xcd\xa5\xde';
+  const cp1251 = '\xcf\xf0\xe8\xe2\xe5\xf2';
+
+  it('finds the encoding the way browsers do', () => {
+    const meta = bytes('<!doctype html><html><head><meta charset="Shift_JIS"><title>');
+    expect(sniffEncoding(meta, 'text/html')).toBe('shift_jis');
+    expect(sniffEncoding(meta, 'text/html; charset=EUC-JP')).toBe('euc-jp'); // the header wins
+    expect(sniffEncoding(meta, 'text/html; charset=nonsense')).toBe('shift_jis');
+    const old = bytes(
+      '<meta http-equiv="Content-Type" content="text/html; charset=windows-1251" />',
+    );
+    expect(sniffEncoding(old, 'text/html')).toBe('windows-1251');
+    expect(sniffEncoding(bytes('<title>plain</title>'), 'text/html')).toBe('utf-8');
+    expect(sniffEncoding(bytes('<meta charset="utf-16">'), 'text/html')).toBe('utf-8');
+    expect(
+      sniffEncoding(Uint8Array.of(0xef, 0xbb, 0xbf, 0x3c), 'text/html; charset=shift_jis'),
+    ).toBe('utf-8');
+    expect(
+      sniffEncoding(
+        bytes('<meta name="charset-note" content="x">'),
+        'text/html; charset=ISO-8859-1',
+      ),
+    ).toBe('windows-1252');
+  });
+
+  const titleOf = async (body: Uint8Array, type: string, pieces = 1) => {
+    vi.stubGlobal('fetch', async () => {
+      const step = Math.ceil(body.byteLength / pieces);
+      const stream = new ReadableStream<Uint8Array>({
+        start(controller) {
+          for (let at = 0; at < body.byteLength; at += step)
+            controller.enqueue(body.subarray(at, at + step));
+          controller.close();
+        },
+      });
+      return new Response(stream, { headers: { 'content-type': type } });
+    });
+    return (await discoverIcons('https://example.test')).page?.title;
+  };
+  const page = (head: string, title: string) =>
+    bytes(
+      `<!doctype html><html><head>${head}<title>${title}</title><link rel="icon" href="/i.png"></head><body>x</body></html>`,
+    );
+
+  it('reads titles in the encoding the page declares', async () => {
+    expect(await titleOf(page('<meta charset="Shift_JIS">', `TOHO${sjis}`), 'text/html')).toBe(
+      'TOHOシネマ',
+    );
+    expect(await titleOf(page('', eucjp), 'text/html; charset=euc-jp')).toBe('シネマ');
+    expect(
+      await titleOf(
+        page('<meta http-equiv="Content-Type" content="text/html; charset=windows-1251">', cp1251),
+        'text/html',
+      ),
+    ).toBe('Привет');
+    // A two-byte character split across network chunks still decodes.
+    expect(
+      await titleOf(page('<meta charset="Shift_JIS">', sjis.repeat(20)), 'text/html', 37),
+    ).toBe('シネマ'.repeat(20));
+    // UTF-8, declared or not, passes through untouched.
+    const utf8 = new TextEncoder().encode(
+      '<html><head><title>Яндекс — シネマ</title></head><body></body></html>',
+    );
+    expect(await titleOf(utf8, 'text/html')).toBe('Яндекс — シネマ');
+    expect(await titleOf(utf8, 'text/html; charset=UTF-8', 9)).toBe('Яндекс — シネマ');
   });
 });
