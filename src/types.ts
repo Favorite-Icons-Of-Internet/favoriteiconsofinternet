@@ -35,6 +35,9 @@ export interface PrevState {
   last_modified: string | null;
   fail_count: number;
   checked_at: number | null;
+  /** When the family DNS filter last answered for this domain, and whether it refused it. */
+  family_checked_at: number | null;
+  family_refused: number;
   /** Every icon this domain has ever shown, for matching rotating or re-encoded files. */
   known: { icon: string; fingerprint: string; hue: number }[];
 }
@@ -81,6 +84,11 @@ export interface CrawlResult extends Target {
   icon_url?: string;
   etag?: string | null;
   last_modified?: string | null;
+  /**
+   * The family DNS filter lookup made this time: `answered`, or `failed` when it could not
+   * be asked and the site was crawled unchecked. Absent when an earlier answer was reused.
+   */
+  family?: 'answered' | 'failed';
   /** Present when the home page was read this time; absent leaves the stored values alone. */
   page?: PageInfo;
 }
@@ -112,6 +120,8 @@ export interface RunInfo {
   skipped: number;
   /** Adult sites left off the map. */
   filtered: number;
+  /** Sites crawled without an answer from the family DNS filter, which could not be asked. */
+  unchecked: number;
   tiles_total: number;
   tiles_ready: number;
   note: string | null;

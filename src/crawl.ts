@@ -1,6 +1,8 @@
 import {
   FAILURE_RETRY_SECONDS,
   FAMILY_DNS_URL,
+  FAMILY_RECHECK_SECONDS,
+  FAMILY_RETRY_MS,
   FETCH_CONCURRENCY,
   FETCH_TIMEOUT_MS,
   FILTER_REASONS,
@@ -47,22 +49,54 @@ function describe(error: unknown): string {
 
 /** Finds, downloads and normalises one site's icon, and notes its title and preview image. */
 /**
- * Whether Cloudflare's family resolver refuses the site's host. Any trouble asking counts
- * as "no": the page's own rating label is checked afterwards.
+ * Asks Cloudflare's family resolver about the site's host: whether it refuses it, or
+ * `null` when it gave no answer (throttled, down, timed out).
  */
-async function refusedByFamilyDns(origin: string): Promise<boolean> {
+async function askFamilyDns(host: string): Promise<boolean | null> {
   try {
-    const host = new URL(origin).hostname;
     const response = await fetch(`${FAMILY_DNS_URL}?name=${encodeURIComponent(host)}&type=A`, {
       headers: { accept: 'application/dns-json' },
       signal: AbortSignal.timeout(5000),
     });
-    if (!response.ok) return false;
+    if (!response.ok) {
+      await response.body?.cancel();
+      return null;
+    }
     const { Answer } = (await response.json()) as { Answer?: { type: number; data: string }[] };
     return (Answer ?? []).some((answer) => answer.type === 1 && answer.data === '0.0.0.0');
   } catch {
-    return false;
+    return null;
   }
+}
+
+/** Days-apart spread of repeat lookups: a fixed fraction between 0 and 1 for each domain. */
+function spread(domain: string): number {
+  let hash = 0;
+  for (let i = 0; i < domain.length; i++) hash = (hash * 31 + domain.charCodeAt(i)) >>> 0;
+  return hash / 2 ** 32;
+}
+
+/**
+ * Whether the family filter refuses the site. A recent answer is reused; otherwise the
+ * resolver is asked, twice if need be. With no answer the site counts as not refused (its
+ * page's own rating label is still checked) and the lookup is reported as failed.
+ */
+async function familyVerdict(
+  target: Target,
+  prev: PrevState | undefined,
+): Promise<{ refused: boolean; family?: 'answered' | 'failed' }> {
+  if (prev?.family_checked_at) {
+    const age = Date.now() / 1000 - prev.family_checked_at;
+    if (age < FAMILY_RECHECK_SECONDS * (1 + spread(target.domain)))
+      return { refused: Boolean(prev.family_refused) };
+  }
+  const host = new URL(target.origin).hostname;
+  let refused = await askFamilyDns(host);
+  if (refused === null) {
+    await new Promise((resolve) => setTimeout(resolve, FAMILY_RETRY_MS * (0.5 + Math.random())));
+    refused = await askFamilyDns(host);
+  }
+  return refused === null ? { refused: false, family: 'failed' } : { refused, family: 'answered' };
 }
 
 export async function crawlOrigin(
@@ -71,16 +105,16 @@ export async function crawlOrigin(
   prev: PrevState | undefined,
 ): Promise<CrawlResult> {
   // Adult sites are not crawled at all.
-  if (await refusedByFamilyDns(target.origin))
-    return { ...target, status: 'filtered', error: FILTER_REASONS.dns };
+  const { refused, family } = await familyVerdict(target, prev);
+  if (refused) return { ...target, status: 'filtered', error: FILTER_REASONS.dns, family };
   if (prev && prev.fail_count >= MAX_FAILURES && prev.checked_at) {
     if (Date.now() / 1000 - prev.checked_at < FAILURE_RETRY_SECONDS)
-      return { ...target, status: 'skipped' };
+      return { ...target, status: 'skipped', family };
   }
   const { candidates, pageStatus, page, adult } = await discoverIcons(target.origin);
   // A site that labels itself adult: its icon is not fetched.
-  if (adult) return { ...target, status: 'filtered', error: FILTER_REASONS.rating };
-  return { ...(await fetchIcon(env, target, prev, candidates, pageStatus)), page };
+  if (adult) return { ...target, status: 'filtered', error: FILTER_REASONS.rating, family };
+  return { ...(await fetchIcon(env, target, prev, candidates, pageStatus)), page, family };
 }
 
 async function fetchIcon(
