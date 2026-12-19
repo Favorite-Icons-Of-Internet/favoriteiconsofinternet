@@ -168,7 +168,7 @@ site-search input {
 /* ---- Statistics page ---- */
 
 .page {
-  max-width: 1100px;
+  max-width: 1280px;
   margin: 0 auto;
   padding: 20px;
 }
@@ -213,6 +213,61 @@ progress {
 table {
   width: 100%;
   border-collapse: collapse;
+}
+
+.scroll {
+  overflow-x: auto;
+}
+
+.runs th,
+.runs td {
+  white-space: nowrap;
+}
+
+.runs thead th {
+  font-weight: bold;
+  text-align: right;
+  white-space: nowrap;
+}
+
+.runs thead th:first-child,
+.runs td:nth-child(2),
+.runs td:nth-child(3) {
+  text-align: left;
+}
+
+.runs tr[aria-current] {
+  background: color-mix(in srgb, currentColor 8%, transparent);
+}
+
+.note {
+  font-style: italic;
+}
+
+.start {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  align-items: end;
+}
+
+.start label {
+  display: grid;
+  gap: 4px;
+  font-size: 14px;
+}
+
+.start .check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.start select,
+.start input[type='password'],
+.start button {
+  padding: 6px 10px;
+  font: inherit;
 }
 
 caption {

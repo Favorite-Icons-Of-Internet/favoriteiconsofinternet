@@ -10,7 +10,7 @@ import {
 import { domainOf } from './crux';
 import { spiral, spiralRadius } from './spiral';
 import { iconPng } from './tiles';
-import type { Env, MapInfo, RunInfo, Snapshot, TileRef } from './types';
+import type { Env, MapInfo, RunInfo, RunRecord, Snapshot, TileRef } from './types';
 
 /**
  * Where the new map lives while the original static page (public/index.html and its
@@ -142,17 +142,53 @@ ${rows.map(([key, count]) => `<tr><th scope="row">${esc(key)}</th><td>${number(c
 </tbody></table>`;
 }
 
-function statsPage(env: Env, snapshot: Snapshot): string {
-  const published = snapshot.published;
-  const stats = published?.stats;
-  const publishedHtml =
-    published && stats
-      ? `<div class="cards">
-<div class="card"><h3>Published</h3><span class="value">${date(published.finished_at)}</span></div>
-<div class="card"><h3>Sites crawled</h3><span class="value">${number(published.processed)}</span></div>
-<div class="card"><h3>Icons on the map</h3><span class="value">${number(stats.icons)}</span></div>
-<div class="card"><h3>Distinct icons</h3><span class="value">${number(stats.unique_icons)}</span></div>
-</div>
+const LIMITS = [1000, 5000, 10000, 50000, 100000, 500000, 1000000];
+
+function duration(run: RunRecord): string {
+  if (!run.finished_at) return '—';
+  const seconds = run.finished_at - run.started_at;
+  if (seconds < 90) return `${seconds} s`;
+  if (seconds < 5400) return `${Math.round(seconds / 60)} min`;
+  return `${(seconds / 3600).toFixed(1)} h`;
+}
+
+function runsTable(runs: RunRecord[], selected: number | undefined): string {
+  if (runs.length === 0) return '<p>No crawl has been started yet.</p>';
+  const cell = (value: number | null | undefined) =>
+    `<td>${value == null ? '—' : number(value)}</td>`;
+  const rows = runs
+    .map(
+      (run) => `<tr${run.id === selected ? ' aria-current="true"' : ''}>
+<th scope="row"><a href="/stats?run=${run.id}">#${run.id}</a></th>
+<td>${date(run.started_at)}</td><td>${esc(run.state)}</td><td>${duration(run)}</td>
+${cell(run.limit)}${cell(run.processed)}${cell(run.updated)}${cell(run.unchanged)}${cell(run.failed)}${cell(run.skipped)}
+${cell(run.stats?.icons)}${cell(run.stats?.unique_icons)}${cell(run.tiles_total)}
+</tr>`,
+    )
+    .join('\n');
+  return `<div class="scroll"><table class="runs">
+<thead><tr><th scope="col">Crawl</th><th scope="col">Started</th><th scope="col">State</th><th scope="col">Took</th>
+<th scope="col">Requested</th><th scope="col">Crawled</th><th scope="col">New or changed</th><th scope="col">Unchanged</th>
+<th scope="col">Failed</th><th scope="col">Skipped</th><th scope="col">Icons on map</th><th scope="col">Distinct icons</th>
+<th scope="col">Tiles</th></tr></thead>
+<tbody>
+${rows}
+</tbody></table></div>`;
+}
+
+function runDetails(run: RunRecord | undefined): string {
+  if (!run) return '';
+  const stats = run.stats;
+  const heading = `<h2>Crawl #${run.id} in detail</h2>`;
+  if (!stats) {
+    return `${heading}<p>${
+      run.state === 'failed'
+        ? `This crawl failed: ${esc(run.note ?? 'no reason recorded')}.`
+        : 'This crawl has not finished yet.'
+    }</p>`;
+  }
+  return `${heading}
+${run.note ? `<p class="note">${esc(run.note)}</p>` : ''}
 <div class="tables">
 ${table('Result', Object.entries(stats.by_status))}
 ${table('HTTP status', Object.entries(stats.by_http_status))}
@@ -160,15 +196,47 @@ ${table(
   'Most common failures',
   stats.top_errors.map(({ error, count }): [string, number] => [error, count]),
 )}
-</div>`
-      : '<p>Nothing has been published yet.</p>';
+</div>`;
+}
+
+function startForm(env: Env, message: string | null): string {
+  if (!env.ADMIN_TOKEN) {
+    return '<p>Set the <code>ADMIN_TOKEN</code> secret to be able to start a crawl from this page.</p>';
+  }
+  const preferred = Number(env.CRAWL_LIMIT);
+  return `${message ? `<p class="note" role="alert">${esc(message)}</p>` : ''}
+<form class="start" method="post" action="/admin/run">
+<label>Sites to crawl
+<select name="limit">
+${LIMITS.map((limit) => `<option value="${limit}"${limit === preferred ? ' selected' : ''}>Top ${number(limit)}</option>`).join('')}
+</select></label>
+<label>Admin token <input type="password" name="token" required autocomplete="current-password"></label>
+<label class="check"><input type="checkbox" name="force" value="1"> Abandon a crawl already in progress</label>
+<button>Start crawl</button>
+</form>`;
+}
+
+function statsPage(env: Env, snapshot: Snapshot, runs: RunRecord[], url: URL): string {
+  const requested = Number(url.searchParams.get('run'));
+  const selected =
+    runs.find((run) => run.id === requested) ??
+    runs.find((run) => run.id === snapshot.published?.id);
+  const messages: Record<string, string> = {
+    forbidden: 'That admin token is not right.',
+    limit: 'Choose how many sites to crawl.',
+    busy: 'A crawl is already in progress; it was left running.',
+  };
   const body = `<main class="page">
 <h1>Crawl statistics</h1>
 <p><a href="${MAP_PATH}">Back to the map</a></p>
-<h2>Latest run</h2>
+<h2>Latest crawl</h2>
 <crawl-progress>${runSummary(snapshot.run)}</crawl-progress>
-<h2>Published map</h2>
-${publishedHtml}
+<h2>All crawls</h2>
+${runsTable(runs, selected?.id)}
+${runDetails(selected)}
+<h2>Start a crawl</h2>
+<p>A crawl also starts by itself on the 16th of each month.</p>
+${startForm(env, messages[url.searchParams.get('error') ?? ''] ?? null)}
 </main>`;
   return layout(
     env,
@@ -205,15 +273,42 @@ async function cached(
   return response;
 }
 
-async function authorised(request: Request, env: Env): Promise<boolean> {
+async function tokenMatches(env: Env, given: string): Promise<boolean> {
   if (!env.ADMIN_TOKEN) return false;
   const encoder = new TextEncoder();
-  const [given, wanted] = await Promise.all(
-    [request.headers.get('authorization') ?? '', `Bearer ${env.ADMIN_TOKEN}`].map((text) =>
-      crypto.subtle.digest('SHA-256', encoder.encode(text)),
-    ),
+  const [a, b] = await Promise.all(
+    [given, env.ADMIN_TOKEN].map((text) => crypto.subtle.digest('SHA-256', encoder.encode(text))),
   );
-  return crypto.subtle.timingSafeEqual(given, wanted);
+  return crypto.subtle.timingSafeEqual(a, b);
+}
+
+/**
+ * Starts a crawl. Two callers: the form on /stats (token in the form, answered with a
+ * redirect back to the page) and scripts (Authorization: Bearer, answered with JSON).
+ */
+async function startCrawl(request: Request, env: Env, url: URL): Promise<Response> {
+  const catalog = env.CATALOG.getByName('catalog');
+  const isForm = (request.headers.get('content-type') ?? '').includes('form');
+  const form = isForm ? await request.formData() : null;
+  const field = (name: string) => {
+    const value = form?.get(name);
+    return typeof value === 'string' ? value : url.searchParams.get(name);
+  };
+  const back = (query: string) => Response.redirect(`${url.origin}/stats${query}`, 303);
+
+  const token = form
+    ? (field('token') ?? '')
+    : (request.headers.get('authorization') ?? '').replace(/^Bearer /, '');
+  if (!(await tokenMatches(env, token)))
+    return form ? back('?error=forbidden') : new Response('Forbidden', { status: 403 });
+  const limit = Number(field('limit') ?? env.CRAWL_LIMIT);
+  if (!Number.isInteger(limit) || limit < 1)
+    return form ? back('?error=limit') : new Response('Bad limit', { status: 400 });
+
+  const before = (await catalog.snapshot()).run?.id;
+  const run = await catalog.startRun(limit, field('force') !== null);
+  if (!form) return Response.json(run);
+  return back(run.id === before ? '?error=busy' : '');
 }
 
 export async function handleRequest(
@@ -225,12 +320,8 @@ export async function handleRequest(
   const here = url.origin + url.pathname;
   const catalog = env.CATALOG.getByName('catalog');
 
-  if (url.pathname === '/admin/run' && request.method === 'POST') {
-    if (!(await authorised(request, env))) return new Response('Forbidden', { status: 403 });
-    const limit = Number(url.searchParams.get('limit') ?? env.CRAWL_LIMIT);
-    if (!Number.isInteger(limit) || limit < 1) return new Response('Bad limit', { status: 400 });
-    return Response.json(await catalog.startRun(limit, url.searchParams.has('force')));
-  }
+  if (url.pathname === '/admin/run' && request.method === 'POST')
+    return startCrawl(request, env, url);
   if (url.pathname === '/ws') return catalog.fetch(request);
   if (request.method !== 'GET' && request.method !== 'HEAD') {
     return new Response('Method not allowed', { status: 405 });
@@ -258,9 +349,15 @@ export async function handleRequest(
           { headers: { 'cache-control': PAGE_CACHE } },
         );
       });
-    case '/stats':
-      return new Response(statsPage(env, await catalog.snapshot()), {
+    case '/stats': {
+      const [snapshot, runs] = await Promise.all([catalog.snapshot(), catalog.listRuns()]);
+      return new Response(statsPage(env, snapshot, runs, url), {
         headers: { ...HTML, 'cache-control': 'public, max-age=30' },
+      });
+    }
+    case '/api/runs':
+      return Response.json(await catalog.listRuns(), {
+        headers: { 'cache-control': 'public, max-age=30' },
       });
     case '/api/status':
       return Response.json(await catalog.snapshot(), {

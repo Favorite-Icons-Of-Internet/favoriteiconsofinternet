@@ -91,7 +91,10 @@ curl -X POST -H "Authorization: Bearer $ADMIN_TOKEN" "https://<host>/admin/run?l
 To make the new map the home page, delete `public/index.html`, `public/_headers`,
 `public/og_image.webp` and `public/tile_*`, and set `MAP_PATH` in `src/site.ts` to `/`.
 
-Progress is live at `/stats`. To grow the map, raise `CRAWL_LIMIT` in `wrangler.jsonc`
+The same can be done from the form at the bottom of `/stats` (it asks for the token).
+
+Progress is live at `/stats`, which also lists every crawl ever run with its own breakdown
+(`/api/runs` has the same as JSON). To grow the map, raise `CRAWL_LIMIT` in `wrangler.jsonc`
 (1000 → 10000 → 100000 → 1000000) and deploy; existing sites keep their places.
 
 `TILE_BASE_URL` can point at a public custom domain on the R2 bucket, so tiles are served

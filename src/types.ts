@@ -111,11 +111,14 @@ export interface RunStats {
   top_errors: { error: string; count: number }[];
 }
 
+/** A run with the breakdown recorded when it was published (null for runs that never were). */
+export type RunRecord = RunInfo & { stats: RunStats | null };
+
 export interface Snapshot {
   /** The newest run, whatever its state. */
   run: RunInfo | null;
   /** The run whose map is live. */
-  published: (RunInfo & { stats: RunStats | null }) | null;
+  published: RunRecord | null;
 }
 
 export interface TileRef {

@@ -9,6 +9,7 @@ import type {
   MapInfo,
   PrevState,
   RunInfo,
+  RunRecord,
   RunState,
   RunStats,
   SearchResult,
@@ -746,6 +747,14 @@ export class Catalog extends DurableObject<Env> {
           }
         : null,
     };
+  }
+
+  /** Every crawl ever started, newest first. Runs are never deleted. */
+  listRuns(limit = 200): RunRecord[] {
+    return this.#all<RunRow>('SELECT * FROM runs ORDER BY id DESC LIMIT ?', limit).map((row) => ({
+      ...toInfo(row),
+      stats: row.stats ? (JSON.parse(row.stats) as RunStats) : null,
+    }));
   }
 
   getMap(): MapInfo {

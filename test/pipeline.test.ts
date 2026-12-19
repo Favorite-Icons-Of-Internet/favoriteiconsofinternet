@@ -233,6 +233,40 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   expect(await (await get('/api/search?q=next3.test')).json()).toEqual([]); // no longer on the map
   expect(home).toContain('<site-search hidden>');
   expect((await get('/stats')).status).toBe(200);
+  // Every crawl is kept, newest first, with its own breakdown.
+  const runs = (await (await get('/api/runs')).json()) as {
+    id: number;
+    state: string;
+    stats: { icons: number };
+  }[];
+  expect(runs.map((run) => run.id)).toEqual([4, 3, 2, 1]);
+  expect(runs.every((run) => run.state === 'published' && run.stats.icons === 230)).toBe(true);
+  const statsHtml = await (await get('/stats?run=1')).text();
+  expect(statsHtml).toContain('Crawl #1 in detail');
+  expect(statsHtml).toContain('<a href="/stats?run=4">#4</a>');
+
+  // Starting a crawl from the form on the stats page.
+  const withToken = { ...testEnv, ADMIN_TOKEN: 'secret' } as Env;
+  const submit = (token: string) =>
+    worker.fetch(
+      new Request('https://example.test/admin/run', {
+        method: 'POST',
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+        body: new URLSearchParams({ token, limit: '5000' }),
+      }) as any,
+      withToken,
+      { waitUntil() {} } as any,
+    );
+  expect((await submit('wrong')).headers.get('location')).toBe(
+    'https://example.test/stats?error=forbidden',
+  );
+  expect((await catalog.snapshot()).run?.id).toBe(4);
+  expect((await submit('secret')).headers.get('location')).toBe('https://example.test/stats');
+  expect((await catalog.snapshot()).run).toMatchObject({ id: 5, state: 'ingesting', limit: 5000 });
+  expect((await submit('secret')).headers.get('location')).toBe(
+    'https://example.test/stats?error=busy',
+  );
+
   const start = new Request('https://example.test/admin/run', { method: 'POST' });
   expect((await worker.fetch(start as any, testEnv, { waitUntil() {} } as any)).status).toBe(403); // no token configured
 });
