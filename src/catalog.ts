@@ -26,6 +26,8 @@ const STALL_MS = 20 * 60 * 1000;
 /** Work per alarm tick while building; keeps each tick's memory and CPU small. */
 const ASSIGN_PER_STEP = 20_000;
 const EMIT_PER_STEP = 200;
+/** Taken cells read at a time while looking for free ones. */
+const FREE_SCAN = 5000;
 const MAX_BUILD_ATTEMPTS = 3;
 /** Bump to re-render every tile after changing how tiles are drawn. */
 const TILE_FORMAT = 'v1';
@@ -55,6 +57,7 @@ CREATE TABLE IF NOT EXISTS origins (
   slot_cell INTEGER
 ) WITHOUT ROWID;
 CREATE UNIQUE INDEX IF NOT EXISTS origins_slot ON origins (slot_tile, slot_cell) WHERE slot_tile IS NOT NULL;
+-- No longer used: tiles once had ids of their own here. Rows left in it mark slots made that way.
 CREATE TABLE IF NOT EXISTS map_tiles (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   bucket INTEGER NOT NULL,
@@ -164,10 +167,11 @@ interface RunRow {
 
 interface BuildCursor {
   phase: 'release' | 'assign' | 'emit';
-  /** Last map tile emitted. */
-  bucket: number;
-  id: number;
-  /** Position on the map of the next tile to emit. */
+  /** Each rank bucket's stretch of cells for this map: `start` up to, not including, `end`. */
+  runs: { rank: number; start: number; end: number }[];
+  /** Per bucket, the cell from which free cells are still to be looked for. */
+  from: Record<string, number>;
+  /** The next tile to emit; tiles are numbered in map order. */
   idx: number;
 }
 
@@ -571,21 +575,25 @@ export class Catalog extends DurableObject<Env> {
 
   // ---- Map layout -------------------------------------------------------------------
   //
-  // Every site keeps a permanent slot: a cell in a tile. A tile belongs to one CrUX rank
-  // bucket, and the map shows tiles ordered by bucket, then by age, so the top sites sit in
-  // the centre. Because sites never move, a tile only changes when one of its own sites
-  // changes icon, leaves the list, or a newcomer takes a free cell in it.
+  // The map is one long line of cells, 100 to a tile, tiles in map order. Each CrUX rank
+  // bucket has one unbroken stretch of that line, as long as the number of its sites that
+  // have an icon, so the top sites come first and every cell but the last tile's is used.
+  //
+  // A site's slot is (slot_tile, slot_cell): the tile's number in map order and the cell in
+  // it. A site keeps its slot for as long as that cell is inside its bucket's stretch. The
+  // stretches shift a little from crawl to crawl as buckets grow and shrink; the few sites
+  // left outside their stretch, and all newcomers, fill the cells that are free.
 
   async #buildStep(run: RunRow): Promise<void> {
     const cursor: BuildCursor = run.cursor
       ? JSON.parse(run.cursor)
-      : { phase: 'release', bucket: -1, id: -1, idx: 0 };
+      : { phase: 'release', runs: [], from: {}, idx: 0 };
     let done = false;
     if (cursor.phase === 'release') {
-      this.#releaseSlots(run.id, run.relayout === 1);
+      cursor.runs = this.#releaseSlots(run.id, run.relayout === 1);
       cursor.phase = 'assign';
     } else if (cursor.phase === 'assign') {
-      if (this.#assignSlots(run.id) === 0) cursor.phase = 'emit';
+      if (this.#assignSlots(run.id, cursor) === 0) cursor.phase = 'emit';
     } else {
       done = await this.#emitTiles(run.id, cursor);
     }
@@ -613,32 +621,80 @@ export class Catalog extends DurableObject<Env> {
     this.#broadcast();
   }
 
-  /** Frees the cells of sites that left the list, lost their icon, or changed rank bucket. */
-  #releaseSlots(runId: number, everything: boolean): void {
-    if (everything) {
+  /**
+   * Works out each bucket's stretch of cells for this map and frees the slot of every site
+   * that is not inside its own: sites that left the list or lost their icon, sites that
+   * changed bucket, and the few a shifted boundary left outside. Returns the stretches.
+   */
+  #releaseSlots(runId: number, everything: boolean): BuildCursor['runs'] {
+    // Slots made before buckets shared tiles name a tile by an id, not by its place on the
+    // map, so they cannot be carried over: the first map under this scheme starts afresh.
+    const legacy = this.#one('SELECT 1 FROM map_tiles LIMIT 1') !== undefined;
+    if (legacy) this.#sql.exec('DELETE FROM map_tiles');
+    if (everything || legacy) {
       this.#sql.exec(
         'UPDATE origins SET slot_tile = NULL, slot_cell = NULL WHERE slot_tile IS NOT NULL',
       );
-      this.#sql.exec('DELETE FROM map_tiles');
-      return;
+    } else {
+      this.#sql.exec(
+        `UPDATE origins SET slot_tile = NULL, slot_cell = NULL
+          WHERE slot_tile IS NOT NULL AND (run <> ? OR icon IS NULL)`,
+        runId,
+      );
     }
-    this.#sql.exec(
-      `UPDATE origins SET slot_tile = NULL, slot_cell = NULL
-        WHERE slot_tile IS NOT NULL
-          AND (run <> ? OR icon IS NULL OR rank <> (SELECT bucket FROM map_tiles WHERE id = slot_tile))`,
+    const runs: BuildCursor['runs'] = [];
+    let start = 0;
+    for (const { rank, n } of this.#all<{ rank: number; n: number }>(
+      'SELECT rank, COUNT(*) AS n FROM origins WHERE run = ? AND icon IS NOT NULL GROUP BY rank ORDER BY rank',
       runId,
-    );
-    this.#sql.exec(
-      'UPDATE map_tiles SET used = (SELECT COUNT(*) FROM origins WHERE slot_tile = map_tiles.id)',
-    );
+    )) {
+      runs.push({ rank, start, end: start + n });
+      this.#sql.exec(
+        `UPDATE origins SET slot_tile = NULL, slot_cell = NULL
+          WHERE run = ? AND rank = ? AND slot_tile IS NOT NULL
+            AND (slot_tile * ${ICONS_PER_TILE} + slot_cell < ? OR slot_tile * ${ICONS_PER_TILE} + slot_cell >= ?)`,
+        runId,
+        rank,
+        start,
+        start + n,
+      );
+      start += n;
+    }
+    return runs;
+  }
+
+  /** The next `count` free cells of a stretch, lowest first, looking from `from` onward. */
+  #freeCells(from: number, end: number, count: number): number[] {
+    const free: number[] = [];
+    let next = from;
+    while (free.length < count && next < end) {
+      // Taken cells from `next` on, in order; the gaps between them are free.
+      const taken = this.#all<{ cell: number }>(
+        `SELECT slot_tile * ${ICONS_PER_TILE} + slot_cell AS cell FROM origins
+          WHERE (slot_tile, slot_cell) >= (?, ?) AND slot_tile IS NOT NULL
+          ORDER BY slot_tile, slot_cell LIMIT ?`,
+        Math.floor(next / ICONS_PER_TILE),
+        next % ICONS_PER_TILE,
+        FREE_SCAN,
+      );
+      for (const { cell } of taken) {
+        for (; next < Math.min(cell, end) && free.length < count; next++) free.push(next);
+        if (free.length === count || cell >= end) return free;
+        next = cell + 1;
+      }
+      if (taken.length < FREE_SCAN) {
+        for (; next < end && free.length < count; next++) free.push(next);
+      }
+    }
+    return free;
   }
 
   /**
-   * Gives a slot to the next batch of sites that have an icon but no place yet: free cells
-   * in their bucket's existing tiles first, then new tiles. Newcomers are taken in colour
-   * order, so a freshly filled tile reads as a gradient. Returns how many were placed.
+   * Gives a slot to the next batch of sites that have an icon but no place: the free cells
+   * of their bucket's stretch, lowest first. Sites are taken in a fixed mixed-up order, so
+   * a tile is not a block of one colour. Returns how many were placed.
    */
-  #assignSlots(runId: number): number {
+  #assignSlots(runId: number, cursor: BuildCursor): number {
     // First give sites that have none their place in the mixed order.
     const unshuffled = this.#all<{ domain: string }>(
       'SELECT domain FROM origins WHERE icon IS NOT NULL AND shuffle IS NULL LIMIT ?',
@@ -656,52 +712,25 @@ export class Catalog extends DurableObject<Env> {
       runId,
       ASSIGN_PER_STEP,
     );
-    let bucket = -1;
-    let open: number[] = [];
-    let tile = -1;
-    let cells: number[] = [];
-    const added = new Map<number, number>();
-    for (const row of rows) {
-      if (row.rank !== bucket) {
-        bucket = row.rank;
-        cells = [];
-        open = this.#all<{ id: number }>(
-          'SELECT id FROM map_tiles WHERE bucket = ? AND used < ? ORDER BY id',
-          bucket,
-          ICONS_PER_TILE,
-        ).map((t) => t.id);
+    for (let i = 0; i < rows.length;) {
+      const rank = rows[i].rank;
+      let j = i;
+      while (j < rows.length && rows[j].rank === rank) j++;
+      const stretch = cursor.runs.find((run) => run.rank === rank);
+      if (!stretch) throw new Error(`no stretch of cells for rank ${rank}`);
+      const cells = this.#freeCells(cursor.from[rank] ?? stretch.start, stretch.end, j - i);
+      if (cells.length < j - i) throw new Error(`rank ${rank} has more sites than free cells`);
+      for (let k = 0; k < cells.length; k++) {
+        this.#sql.exec(
+          'UPDATE origins SET slot_tile = ?, slot_cell = ? WHERE domain = ?',
+          Math.floor(cells[k] / ICONS_PER_TILE),
+          cells[k] % ICONS_PER_TILE,
+          rows[i + k].domain,
+        );
       }
-      while (cells.length === 0) {
-        const next = open.shift();
-        if (next === undefined) {
-          tile = this.#one<{ id: number }>(
-            'INSERT INTO map_tiles (bucket, used) VALUES (?, 0) RETURNING id',
-            bucket,
-          )!.id;
-          cells = Array.from({ length: ICONS_PER_TILE }, (_, cell) => cell);
-        } else {
-          tile = next;
-          const taken = new Set(
-            this.#all<{ slot_cell: number }>(
-              'SELECT slot_cell FROM origins WHERE slot_tile = ?',
-              tile,
-            ).map((r) => r.slot_cell),
-          );
-          cells = Array.from({ length: ICONS_PER_TILE }, (_, cell) => cell).filter(
-            (cell) => !taken.has(cell),
-          );
-        }
-      }
-      this.#sql.exec(
-        'UPDATE origins SET slot_tile = ?, slot_cell = ? WHERE domain = ?',
-        tile,
-        cells.shift()!,
-        row.domain,
-      );
-      added.set(tile, (added.get(tile) ?? 0) + 1);
+      cursor.from[rank] = cells[cells.length - 1] + 1;
+      i = j;
     }
-    for (const [id, count] of added)
-      this.#sql.exec('UPDATE map_tiles SET used = used + ? WHERE id = ?', count, id);
     return rows.length;
   }
 
@@ -710,18 +739,13 @@ export class Catalog extends DurableObject<Env> {
    * render for any whose contents have never been rendered. Returns true at the end.
    */
   async #emitTiles(runId: number, cursor: BuildCursor): Promise<boolean> {
-    const tiles = this.#all<{ id: number; bucket: number }>(
-      'SELECT id, bucket FROM map_tiles WHERE (bucket, id) > (?, ?) ORDER BY bucket, id LIMIT ?',
-      cursor.bucket,
-      cursor.id,
-      EMIT_PER_STEP,
-    );
+    const total = Math.ceil((cursor.runs.at(-1)?.end ?? 0) / ICONS_PER_TILE);
+    const last = Math.min(cursor.idx + EMIT_PER_STEP, total);
     const messages: WorkMessage[] = [];
     const uploads: { key: string; body: string }[] = [];
     const rowsToInsert: (string | number)[][] = [];
-    for (const tile of tiles) {
-      cursor.bucket = tile.bucket;
-      cursor.id = tile.id;
+    for (; cursor.idx < last; cursor.idx++) {
+      const tile = { id: cursor.idx };
       const rows = this.#all<{
         cell: number;
         domain: string;
@@ -733,11 +757,6 @@ export class Catalog extends DurableObject<Env> {
         'SELECT slot_cell AS cell, domain, origin, icon, title, preview FROM origins WHERE slot_tile = ?',
         tile.id,
       );
-      if (rows.length === 0) {
-        // Every site in it has gone. Later tiles move up; their contents do not change.
-        this.#sql.exec('DELETE FROM map_tiles WHERE id = ?', tile.id);
-        continue;
-      }
       const history = new Map<string, [string, number, number][]>();
       for (const h of this.#all<{
         domain: string;
@@ -778,7 +797,6 @@ export class Catalog extends DurableObject<Env> {
       }
       rowsToInsert.push([runId, cursor.idx, sig, rows.length, ready, tile.id, dsig]);
       if (!ready) messages.push({ type: 'tile', run: runId, idx: cursor.idx, sig, entries });
-      cursor.idx++;
     }
     // Details are small and change rarely, so they are written here, not queued. A tile's
     // row is recorded only once its details file exists.
@@ -797,7 +815,7 @@ export class Catalog extends DurableObject<Env> {
       );
     }
     await this.#enqueue(messages, 20);
-    return tiles.length < EMIT_PER_STEP;
+    return cursor.idx >= total;
   }
 
   async tileDone(runId: number, idx: number): Promise<void> {
@@ -990,9 +1008,8 @@ export class Catalog extends DurableObject<Env> {
   topIcons(count: number): string[] {
     const tiles = Math.ceil(count / ICONS_PER_TILE) + 1;
     return this.#all<{ icon: string }>(
-      `SELECT origins.icon FROM (SELECT id, bucket FROM map_tiles ORDER BY bucket, id LIMIT ?) AS t
-         JOIN origins ON origins.slot_tile = t.id
-        ORDER BY t.bucket, t.id, origins.slot_cell LIMIT ?`,
+      `SELECT icon FROM origins WHERE slot_tile IS NOT NULL AND slot_tile < ?
+        ORDER BY slot_tile, slot_cell LIMIT ?`,
       tiles,
       count,
     ).map((row) => row.icon);
