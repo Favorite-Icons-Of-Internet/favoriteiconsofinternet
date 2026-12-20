@@ -8,10 +8,6 @@ one R2 bucket. Once a month the Worker crawls the top sites from the
 [Chrome UX Report](https://developer.chrome.com/docs/crux) (CrUX), records which icons
 changed, and re-renders the parts of the map that changed.
 
-> **Preview.** The home page is still the original static map (`public/index.html` and
-> its `tile_*` files). The new, crawled map described below is at **`/new`** until it is
-> confirmed; `/stats` shows its crawl progress.
-
 ## How it works
 
 ```
@@ -139,11 +135,6 @@ id at `/users/api/me`, put it in `ADMIN_IDS` in both `wrangler.jsonc` and
 
 `/admin` starts a crawl without waiting for the cron (the 16th of each month) and rewrites
 the map page.
-
-### Switching over
-
-- To make the new map the home page, delete `public/index.html`, `public/_headers`,
-  `public/og_image.webp` and `public/tile_*`, and set `MAP_PATH` in `src/site.ts` to `/`.
 
 Progress is live at `/stats`, which also lists every crawl ever run with its own breakdown
 (`/api/runs` has the same as JSON). To grow the map, raise `CRAWL_LIMIT` in `wrangler.jsonc`

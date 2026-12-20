@@ -11,12 +11,8 @@ import { PHASES, runPhases, span, type Phase } from './phases';
 import { iconPng } from './tiles';
 import type { Env, MapInfo, RunInfo, RunRecord, Snapshot, TileRef } from './types';
 
-/**
- * Where the new map lives while the original static page (public/index.html and its
- * tile_*.avif files) still serves "/". To switch over, delete those files and set this
- * to "/": the Worker already answers both paths.
- */
-const MAP_PATH = '/new';
+/** Where the map lives. */
+const MAP_PATH = '/';
 /**
  * Part of the script and stylesheet addresses. Raise it when a page's HTML only works
  * with the new script or styles, so a browser never pairs it with older copies it holds.
@@ -376,7 +372,7 @@ export async function publishPage(env: Env): Promise<void> {
       { httpMetadata: { contentType: 'application/json', cacheControl: PAGE_CACHE } },
     ),
   ]);
-  await purgeEdge(env, ['/', MAP_PATH, '/map.json', '/og_image.jpg']);
+  await purgeEdge(env, [MAP_PATH, '/map.json', '/og_image.jpg']);
 }
 
 /**
@@ -554,8 +550,10 @@ async function route(request: Request, env: Env, ctx: ExecutionContext): Promise
   }
 
   switch (url.pathname) {
-    case '/':
     case '/new':
+      // Where the map lived before it became the home page.
+      return Response.redirect(`${url.origin}/${url.search}`, 301);
+    case '/':
       // A finished file from R2; before the first crawl is published, a placeholder.
       return cached(here, ctx, async () => {
         const page = await serveObject(env, 'site/index.html', PAGE_CACHE);

@@ -104,7 +104,10 @@ export type WorkMessage =
   | { type: 'tile'; run: number; idx: number; sig: string; entries: (TileEntry | null)[] }
   | { type: 'og'; run: number }
   | { type: 'page' }
-  | { type: 'gc'; keys: string[] };
+  | { type: 'gc'; keys: string[] }
+  // One-time move of icons out of R2: `copy` hands the catalog the pixels of every icon it
+  // still lacks, `purge` then deletes the files.
+  | { type: 'icons'; step: 'copy' | 'purge'; after?: string };
 
 export type RunState = 'ingesting' | 'crawling' | 'building' | 'published' | 'failed';
 
