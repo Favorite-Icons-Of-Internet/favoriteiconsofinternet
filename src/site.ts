@@ -173,9 +173,9 @@ function runSummary(run: RunInfo | null): string {
       typeof run[name] === 'number' ? number(run[name] as number) : (run[name] ?? '—'),
     )}</span></div>`;
   return `<div class="cards">
-${field('state', 'State')}${field('limit', 'Sites requested')}${field('processed', 'Sites crawled')}
+${field('state', 'State')}${field('limit', 'Sites requested')}${field('processed', 'Sites processed')}
 ${field('updated', 'New or changed icons')}${field('unchanged', 'Unchanged')}${field('failed', 'Failed')}
-${field('skipped', 'Skipped')}${field('filtered', 'Left out by the content filter')}${field('unchecked', 'Not checked by the content filter')}${field('tiles_ready', 'Tiles rendered')}
+${field('skipped', 'Skipped')}${field('kept', 'Not crawled again')}${field('filtered', 'Left out by the content filter')}${field('unchecked', 'Not checked by the content filter')}${field('tiles_ready', 'Tiles rendered')}
 </div>
 <p>Started <time data-field="started" datetime="${new Date(run.started_at * 1000).toISOString()}">${dateTime(run.started_at)} UTC</time></p>
 ${stages(run)}
@@ -237,15 +237,15 @@ function runsTable(runs: RunRecord[], selected: number | undefined): string {
       (run) => `<tr${run.id === selected ? ' aria-current="true"' : ''}>
 <th scope="row"><a href="/stats?run=${run.id}">#${run.id}</a></th>
 <td>${date(run.started_at)}</td><td>${esc(run.state)}</td><td>${duration(run)}</td>${phasesCell(run, longest)}
-${cell(run.limit)}${cell(run.processed)}${cell(run.updated)}${cell(run.unchanged)}${cell(run.failed)}${cell(run.skipped)}${cell(run.filtered)}${cell(run.unchecked)}
+${cell(run.limit)}${cell(run.processed)}${cell(run.updated)}${cell(run.unchanged)}${cell(run.failed)}${cell(run.skipped)}${cell(run.kept)}${cell(run.filtered)}${cell(run.unchecked)}
 ${cell(run.stats?.icons)}${cell(run.stats?.unique_icons)}${cell(run.tiles_total)}
 </tr>`,
     )
     .join('\n');
   return `<div class="scroll"><table class="runs">
 <thead><tr><th scope="col">Crawl</th><th scope="col">Started</th><th scope="col">State</th><th scope="col">Took</th><th scope="col">Phases <small>${legend}</small></th>
-<th scope="col">Requested</th><th scope="col">Crawled</th><th scope="col">New or changed</th><th scope="col">Unchanged</th>
-<th scope="col">Failed</th><th scope="col">Skipped</th><th scope="col">Filtered out</th><th scope="col">Filter check failed</th><th scope="col">Icons on map</th><th scope="col">Distinct icons</th>
+<th scope="col">Requested</th><th scope="col">Processed</th><th scope="col">New or changed</th><th scope="col">Unchanged</th>
+<th scope="col">Failed</th><th scope="col">Skipped</th><th scope="col">Not crawled again</th><th scope="col">Filtered out</th><th scope="col">Filter check failed</th><th scope="col">Icons on map</th><th scope="col">Distinct icons</th>
 <th scope="col">Tiles</th></tr></thead>
 <tbody>
 ${rows}
@@ -325,6 +325,7 @@ ${LIMITS.map((limit) => `<option value="${limit}"${limit === preferred ? ' selec
 <label class="check"><input type="checkbox" name="force" value="1"> Abandon a crawl already in progress</label>
 <label class="check"><input type="checkbox" name="relayout" value="1"> Give every site a new place on the map (all tiles are drawn again)</label>
 <label class="check"><input type="checkbox" name="retry" value="1"> Try again the sites being skipped after repeated failures</label>
+<label class="check"><input type="checkbox" name="new" value="1"> Crawl only sites never crawled before; the others stay as they are</label>
 <label class="check"><input type="checkbox" name="rebuild" value="1"> Skip the crawl: only rebuild the map, from the icons already collected for the top sites chosen above</label>
 <button>Start crawl</button>
 </form>
@@ -560,6 +561,7 @@ async function handleAdmin(request: Request, env: Env, url: URL): Promise<Respon
             form.get('force') !== null,
             form.get('relayout') !== null,
             form.get('retry') !== null,
+            form.get('new') !== null,
           );
     if (run.id === before) return back('busy');
     return back(form.get('rebuild') !== null ? 'rebuilding' : 'started');

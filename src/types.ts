@@ -65,9 +65,10 @@ export interface SiteInfo extends PageInfo {
 /**
  * `filtered`: an adult site, left off the map. `error` says how it was recognised; see
  * FILTER_REASONS in constants.ts.
+ * `kept`: known already and not fetched, in a crawl of new sites only.
  */
 export type CrawlStatus =
-  'updated' | 'unchanged' | 'not_modified' | 'failed' | 'skipped' | 'filtered';
+  'updated' | 'unchanged' | 'not_modified' | 'failed' | 'skipped' | 'filtered' | 'kept';
 
 export interface CrawlResult extends Target {
   status: CrawlStatus;
@@ -99,8 +100,9 @@ export interface CrawlResult extends Target {
 export type TileEntry = [host: string, icon: string];
 
 export type WorkMessage =
-  | { type: 'ingest'; run: number; limit: number }
-  | { type: 'crawl'; run: number; targets: Target[] }
+  | { type: 'ingest'; run: number; limit: number; onlyNew?: boolean }
+  /** `onlyNew`: sites the catalog already knows are kept as they are, not fetched. */
+  | { type: 'crawl'; run: number; targets: Target[]; onlyNew?: boolean }
   | { type: 'tile'; run: number; idx: number; sig: string; entries: (TileEntry | null)[] }
   | { type: 'og'; run: number }
   | { type: 'page' }
@@ -129,6 +131,8 @@ export interface RunInfo {
   filtered: number;
   /** Sites crawled without an answer from the family DNS filter, which could not be asked. */
   unchecked: number;
+  /** Sites left as the catalog had them, in a crawl of new sites only. */
+  kept: number;
   tiles_total: number;
   tiles_ready: number;
   note: string | null;

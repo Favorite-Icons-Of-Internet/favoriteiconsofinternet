@@ -59,6 +59,9 @@ of the same domain count once.
   so a tile is not a block of one colour or one letter. Each icon's hue is stored too, for
   colour-sorted maps later. "Give every site a new place" on `/admin` lays the whole map
   out again with the next crawl, drawing a new mixed-up order so every site moves.
+- "Crawl only sites never crawled before" on `/admin` fetches just the sites the catalog
+  has no record of. The rest of the list keeps what the catalog holds, so a map can be
+  grown a step at a time without asking the same sites again.
 - "Skip the crawl" on `/admin` builds a map of the chosen top sites from the icons the
   catalog already holds, without fetching anything: a quick way to try another map size.
 - A tile is named after a hash of its contents, so it is re-rendered only when one of its

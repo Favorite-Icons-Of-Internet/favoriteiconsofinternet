@@ -257,6 +257,7 @@ export async function crawlBatch(
   run: number,
   targets: Target[],
   timing = new Timing(),
+  onlyNew = false,
 ): Promise<void> {
   const catalog = env.CATALOG.getByName('catalog');
   const states = await timing.step('states', () =>
@@ -264,7 +265,9 @@ export async function crawlBatch(
   );
   const byDomain = new Map(states.map((state) => [state.domain, state]));
   const results = await timing.step('sites', () =>
-    mapConcurrent(targets, FETCH_CONCURRENCY, async (target) => {
+    mapConcurrent(targets, FETCH_CONCURRENCY, async (target): Promise<CrawlResult> => {
+      // In a crawl of new sites only, a site the catalog knows is left as it is.
+      if (onlyNew && byDomain.has(target.domain)) return { ...target, status: 'kept' };
       try {
         return await timing.step('site', () =>
           crawlOrigin(env, target, byDomain.get(target.domain), timing),

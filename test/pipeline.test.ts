@@ -702,4 +702,56 @@ it('rebuilds the map for a chosen number of sites without crawling', async () =>
   expect((await catalog.rebuildMap(10)).id).toBe(running.id);
   expect((await catalog.rebuildMap(10, true)).id).toBe(running.id + 1);
   expect(queued.some((message) => message.type === 'crawl')).toBe(false);
+  // Let it finish, so the next test does not find a run in progress.
+  await drain(queued);
+  await drain(queued);
+});
+
+it('crawls only the sites it has never seen, when asked, and keeps the rest', async () => {
+  sites = new Map();
+  for (let n = 0; n < 8; n++) sites.set(`known${n}.test`, { rank: 30, fill: colour(900 + n) });
+  sites.set('known-down.test', { rank: 30, fill: '#101010', down: true });
+  const catalog = testEnv.CATALOG.getByName('catalog');
+  await crawl(queued);
+  expect((await catalog.snapshot()).run).toMatchObject({ processed: 9, kept: 0, failed: 1 });
+  const iconOf = async (domain: string) =>
+    ((await catalog.getSite(domain)) as SiteInfo | null)?.history[0]?.icon;
+  const before = await iconOf('known3.test');
+
+  // The list grows; meanwhile a known site changes its icon and a failed one comes back.
+  for (let n = 0; n < 5; n++) sites.set(`fresh${n}.test`, { rank: 40, fill: colour(950 + n) });
+  sites.get('known3.test')!.fill = '#abcdef';
+  sites.get('known-down.test')!.down = false;
+  const fetched = vi.fn(fakeFetch);
+  vi.stubGlobal('fetch', fetched);
+  const run = await catalog.startRun(5000, false, false, false, true);
+  await drain(queued);
+  await drain(queued);
+  expect((await catalog.snapshot()).run).toMatchObject({
+    id: run.id,
+    state: 'published',
+    processed: 14,
+    kept: 9,
+    updated: 5,
+    failed: 0,
+  });
+  // Only the newcomers were asked for anything.
+  const asked = new Set(
+    fetched.mock.calls
+      .map(([input]) => new URL(input instanceof Request ? input.url : String(input)).host)
+      .filter((host) => host.endsWith('.test')),
+  );
+  expect([...asked].sort()).toEqual([0, 1, 2, 3, 4].map((n) => `fresh${n}.test`));
+  // Known sites are on the map as they were: the old icon, and no icon for the failed one.
+  expect(await iconOf('known3.test')).toBe(before);
+  expect(await iconOf('known-down.test')).toBeUndefined();
+  const map = (await catalog.getMap()) as MapInfo;
+  const onMap = (await Promise.all(map.tiles.map((tile) => tileHosts(tile.sig)))).flat();
+  expect(onMap).toEqual(expect.arrayContaining(['known3.test', 'fresh0.test', 'fresh4.test']));
+  expect(onMap).not.toContain('known-down.test');
+
+  // An ordinary crawl afterwards sees the changes.
+  await crawl(queued);
+  expect(((await catalog.getSite('known3.test')) as SiteInfo).history).toHaveLength(2);
+  expect(await iconOf('known-down.test')).toBeDefined();
 });

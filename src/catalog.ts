@@ -134,6 +134,7 @@ const ADDED_COLUMNS = [
   'ALTER TABLE runs ADD COLUMN crawl_started_at INTEGER',
   'ALTER TABLE runs ADD COLUMN build_started_at INTEGER',
   'ALTER TABLE runs ADD COLUMN layout_done_at INTEGER',
+  'ALTER TABLE runs ADD COLUMN kept INTEGER NOT NULL DEFAULT 0',
 ];
 
 /**
@@ -172,6 +173,7 @@ interface RunRow {
   relayout: number;
   filtered: number;
   unchecked: number;
+  kept: number;
   cursor: string | null;
   attempts: number;
   note: string | null;
@@ -216,6 +218,7 @@ function toInfo(row: RunRow): RunInfo {
     skipped: row.skipped,
     filtered: row.filtered,
     unchecked: row.unchecked,
+    kept: row.kept,
     tiles_total: row.tiles_total,
     tiles_ready: row.tiles_ready,
     note: row.note,
@@ -280,10 +283,18 @@ export class Catalog extends DurableObject<Env> {
   /**
    * `relayout` gives every site a new place when this run builds its map, instead of
    * keeping the places sites already have. Every tile is then rendered again.
+   * `onlyNew` fetches only sites the catalog has never seen; the rest of the list keeps
+   * what the catalog holds and goes on the map as it is.
    * `retry` forgets past failures, so sites being skipped after repeated failures are
    * tried again in this run.
    */
-  async startRun(limit: number, force = false, relayout = false, retry = false): Promise<RunInfo> {
+  async startRun(
+    limit: number,
+    force = false,
+    relayout = false,
+    retry = false,
+    onlyNew = false,
+  ): Promise<RunInfo> {
     const newest = this.#newestRun();
     if (newest && newest.state !== 'published' && newest.state !== 'failed') {
       if (!force) return toInfo(newest);
@@ -298,7 +309,7 @@ export class Catalog extends DurableObject<Env> {
       time,
       relayout ? 1 : 0,
     )!;
-    await this.env.QUEUE.send({ type: 'ingest', run: row.id, limit });
+    await this.env.QUEUE.send({ type: 'ingest', run: row.id, limit, ...(onlyNew && { onlyNew }) });
     await this.ctx.storage.setAlarm(Date.now() + STALL_MS);
     this.#broadcast();
     return toInfo(this.#run(row.id)!);
@@ -445,7 +456,15 @@ export class Catalog extends DurableObject<Env> {
       results.flatMap((r) => (r.icon && r.rgba ? [[r.icon, r.rgba] as [string, Uint8Array]] : [])),
     );
     const time = now();
-    const counts = { updated: 0, unchanged: 0, failed: 0, skipped: 0, filtered: 0, unchecked: 0 };
+    const counts = {
+      updated: 0,
+      unchanged: 0,
+      failed: 0,
+      skipped: 0,
+      filtered: 0,
+      unchecked: 0,
+      kept: 0,
+    };
     const dropped: string[] = []; // icons of adult sites, to delete if no other site has them
     for (const r of results) {
       // Title and preview are replaced only when the home page was actually read this time.
@@ -603,6 +622,17 @@ export class Catalog extends DurableObject<Env> {
             r.domain,
           );
           break;
+        case 'kept':
+          counts.kept++;
+          // Known already and not fetched: it joins this run with everything as it was.
+          this.#sql.exec(
+            'UPDATE origins SET origin = ?, rank = ?, run = ? WHERE domain = ?',
+            r.origin,
+            r.rank,
+            runId,
+            r.domain,
+          );
+          break;
       }
     }
     for (const r of results) {
@@ -619,7 +649,7 @@ export class Catalog extends DurableObject<Env> {
     this.#sql.exec(
       `UPDATE runs SET processed = processed + ?, updated = updated + ?, unchanged = unchanged + ?,
          failed = failed + ?, skipped = skipped + ?, filtered = filtered + ?,
-         unchecked = unchecked + ?, progress_at = ?
+         unchecked = unchecked + ?, kept = kept + ?, progress_at = ?
        WHERE id = ?`,
       results.length,
       counts.updated,
@@ -628,6 +658,7 @@ export class Catalog extends DurableObject<Env> {
       counts.skipped,
       counts.filtered,
       counts.unchecked,
+      counts.kept,
       time,
       runId,
     );
