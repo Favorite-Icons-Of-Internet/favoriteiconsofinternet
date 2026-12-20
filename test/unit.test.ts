@@ -3,6 +3,7 @@ import { readCruxList } from '../src/crux';
 import { cleanText, discoverIcons, sniffEncoding } from '../src/discover';
 import { HashSet64, hex64 } from '../src/hash';
 import { fingerprint, similar, toThumbnail } from '../src/image';
+import { imageSize } from '../src/imagesize';
 import { runPhases, span } from '../src/phases';
 import type { RunInfo } from '../src/types';
 
@@ -244,5 +245,62 @@ describe('page encodings', () => {
     );
     expect(await titleOf(utf8, 'text/html')).toBe('Яндекс — シネマ');
     expect(await titleOf(utf8, 'text/html; charset=UTF-8', 9)).toBe('Яндекс — シネマ');
+  });
+});
+
+describe('image size, read without decoding', () => {
+  const hex = (text: string) =>
+    Uint8Array.from(text.replace(/\s/g, '').match(/../g)!, (pair) => parseInt(pair, 16));
+  // The first 173 bytes of a real "144px" site icon: a JPEG that is 5000 × 5000. Decoding
+  // the whole file took over 250 MB and killed the Worker, taking other batches with it.
+  const hugeJpeg = hex(
+    'ffd8ffe000104a46494600010102007600760000ffdb008400070707070707080808080b0b0a0b0b100e0d0d0e101811121112111824161a16161a162420261f1d1f2620392d27272d3942373437424f47474f645f648383b001070707070707080808080b0b0a0b0b100e0d0d0e101811121112111824161a16161a162420261f1d1f2620392d27272d3942373437424f47474f645f648383b0ffc20011081388138803012200021101031101',
+  );
+
+  it('reads the size each format declares', () => {
+    expect(imageSize(hugeJpeg)).toEqual({ width: 5000, height: 5000 });
+    const png = hex('89504e470d0a1a0a 0000000d 49484452 00001388 00000020 0806000000');
+    expect(imageSize(png)).toEqual({ width: 5000, height: 32 });
+    expect(imageSize(hex('474946383961 1027 2000 f70000'))).toEqual({ width: 10000, height: 32 });
+    const bmp = hex('424d' + '00'.repeat(16) + '00100000' + '00f0ffff' + '0100200000000000');
+    expect(imageSize(bmp)).toEqual({ width: 4096, height: 4096 }); // a negative height: top-down
+    const webp = (chunk: string) => hex('52494646 00000000 57454250' + chunk);
+    expect(imageSize(webp('56503858 0a000000 10000000 871300 1f0000' + '00'.repeat(4)))).toEqual({
+      width: 5000,
+      height: 32,
+    });
+    expect(imageSize(webp('56503820 00000000 000000 9d012a 8813 2000' + '00'.repeat(4)))).toEqual({
+      width: 5000,
+      height: 32,
+    });
+    expect(imageSize(webp('5650384c 00000000 2f 87d30700' + '00'.repeat(8)))).toEqual({
+      width: 5000,
+      height: 32,
+    });
+    // An .ico whose one entry is a PNG far larger than the 256 pixels its directory can say.
+    const ico = hex('00000100 0100 00 00 0000 0100 2000 18000000 16000000');
+    const withPng = new Uint8Array(ico.length + png.length);
+    withPng.set(ico);
+    withPng.set(png, ico.length);
+    expect(imageSize(withPng)).toEqual({ width: 5000, height: 32 });
+    expect(imageSize(hex('00000100 0100 30 30 0000 0100 2000 00100000 16000000'))).toEqual({
+      width: 48,
+      height: 48,
+    });
+    expect(imageSize(hex('3c68746d6c3e'))).toBeNull();
+    expect(imageSize(hex('ffd8ffd9'))).toBeNull();
+    expect(imageSize(new Uint8Array(0))).toBeNull();
+  });
+
+  it('turns a huge image away before decoding it', async () => {
+    // Only the header is here, so a decoder would call it broken; the size check comes first.
+    await expect(toThumbnail(hugeJpeg)).rejects.toThrow('image too large');
+    await expect(
+      toThumbnail(hex('89504e470d0a1a0a 0000000d 49484452 00001388 00001388 0806000000')),
+    ).rejects.toThrow('image too large');
+    // A truncated image of ordinary size is still just undecodable.
+    await expect(
+      toThumbnail(hex('89504e470d0a1a0a 0000000d 49484452 00000020 00000020 0806000000')),
+    ).rejects.toThrow('not a decodable image');
   });
 });
