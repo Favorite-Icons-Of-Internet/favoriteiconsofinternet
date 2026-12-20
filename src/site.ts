@@ -9,7 +9,7 @@ import {
 } from './constants';
 import { PHASES, runPhases, span, type Phase } from './phases';
 import { iconPng } from './tiles';
-import type { Env, MapInfo, RunInfo, RunRecord, Snapshot, TileRef } from './types';
+import type { Env, LostSites, MapInfo, RunInfo, RunRecord, Snapshot, TileRef } from './types';
 
 /** Where the map lives. */
 const MAP_PATH = '/';
@@ -321,6 +321,8 @@ ${LIMITS.map((limit) => `<option value="${limit}"${limit === preferred ? ' selec
 </form>
 <h2>Storage</h2>
 <p>The catalog database (sites, their history and every icon) takes <strong>${size(databaseBytes)}</strong> right now.</p>
+<h2>Failures</h2>
+<p><a href="/admin/lost">Sites that failed in the latest crawl although they have an icon</a>, by reason.</p>
 <h2>Map page</h2>
 <p>The map page is a file written when a crawl is published. Rewrite it after a deploy that changes its HTML.</p>
 <form class="start" method="post" action="/admin/page"><button>Rewrite the map page</button></form>
@@ -331,6 +333,32 @@ ${LIMITS.map((limit) => `<option value="${limit}"${limit === preferred ? ' selec
     `<script type="module" src="/crawl-progress.js?v=${ASSETS_VERSION}"></script>`,
     body,
   );
+}
+
+/** Admin only: which sites failed in the newest crawl although they have an icon. */
+function lostPage(env: Env, lost: LostSites, reason: string | null): string {
+  const total = lost.reasons.reduce((sum, row) => sum + row.count, 0);
+  const body = `<main class="page">
+<h1>Sites that stopped working</h1>
+<p><a href="/admin">Admin</a></p>
+<p>In crawl #${lost.run}, ${number(total)} sites failed although an earlier crawl got their icon. Their icons stay on the map. Sites that never had an icon are not counted here.</p>
+<table>
+<thead><tr><th scope="col">Reason</th><th scope="col">Sites</th></tr></thead>
+<tbody>
+${lost.reasons.map((row) => `<tr><th scope="row"><a href="/admin/lost?reason=${encodeURIComponent(row.reason)}">${esc(row.reason)}</a></th><td>${number(row.count)}</td></tr>`).join('\n')}
+</tbody>
+</table>
+${
+  reason === null
+    ? ''
+    : `<h2>${esc(reason)}</h2>
+<p>The first ${number(lost.sites.length)}, most visited first.</p>
+<ol>
+${lost.sites.map((site) => `<li><a href="${esc(site.origin)}" rel="noreferrer">${esc(site.domain)}</a></li>`).join('\n')}
+</ol>`
+}
+</main>`;
+  return layout(env, 'Sites that stopped working · Favorite Icons of Internet', '', body);
 }
 
 function statsPage(env: Env, snapshot: Snapshot, runs: RunRecord[], url: URL): string {
@@ -494,6 +522,12 @@ async function handleAdmin(request: Request, env: Env, url: URL): Promise<Respon
       catalog.databaseSize(),
     ]);
     return new Response(adminPage(env, snapshot, databaseBytes, url), {
+      headers: { ...HTML, 'cache-control': 'private, no-store' },
+    });
+  }
+  if (request.method === 'GET' && url.pathname === '/admin/lost') {
+    const reason = url.searchParams.get('reason');
+    return new Response(lostPage(env, await catalog.lostSites(reason), reason), {
       headers: { ...HTML, 'cache-control': 'private, no-store' },
     });
   }
