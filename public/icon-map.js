@@ -78,6 +78,11 @@ class IconMap extends HTMLElement {
     this.addEventListener('pointerover', (event) => {
       this.#mouse = event.pointerType === 'mouse';
     });
+    // Says when the pointer is on an icon, so the styles can show a hand over the tile:
+    // not every browser takes the cursor from an image map's own links.
+    this.addEventListener('mouseover', (event) =>
+      this.classList.toggle('on-icon', event.target instanceof HTMLAreaElement),
+    );
     this.addEventListener('mouseover', (event) => {
       // Closing the popover uncovers an icon under the pointer, which some browsers report
       // as the pointer entering it. Nothing opens until the pointer has really moved.
