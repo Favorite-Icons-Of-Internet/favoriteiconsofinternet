@@ -40,8 +40,9 @@ export const HIGH_PRIORITY_TILES = 4;
 export const OG_WIDTH = 1200;
 export const OG_HEIGHT = 630;
 
+/** How the crawler names itself; public/bot.html, which it points to, quotes it. */
 export const USER_AGENT =
-  'Mozilla/5.0 (compatible; FavoriteIconsOfInternet/2.0; +https://favoriteiconsofinternet.com/)';
+  'Mozilla/5.0 (compatible; FavoriteIconsOfInternet/2.0; +https://favoriteiconsofinternet.com/bot)';
 
 /** Domains matching any of these are left out of the map. */
 /**

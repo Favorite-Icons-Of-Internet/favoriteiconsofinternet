@@ -377,7 +377,7 @@ function statsPage(env: Env, snapshot: Snapshot, runs: RunRecord[], url: URL): s
     runs.find((run) => run.id === snapshot.published?.id);
   const body = `<main class="page">
 <h1>Crawl statistics</h1>
-<p><a href="${MAP_PATH}">Back to the map</a></p>
+<p><a href="${MAP_PATH}">Back to the map</a> · <a href="/bot">About the crawler</a></p>
 <h2>Latest crawl</h2>
 <crawl-progress>${runSummary(snapshot.run)}</crawl-progress>
 <h2>All crawls</h2>

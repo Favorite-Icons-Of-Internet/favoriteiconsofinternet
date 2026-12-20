@@ -287,6 +287,21 @@ site-search input {
   padding: 20px;
 }
 
+/* A page of text: a comfortable line length. */
+.prose {
+  max-width: 70ch;
+  line-height: 1.5;
+}
+
+.prose pre {
+  /* Wrapped, so the whole user agent can be read and copied on a narrow screen. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  padding: 12px;
+  border-radius: 6px;
+  background: color-mix(in srgb, CanvasText 8%, transparent);
+}
+
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(180px, 1fr));
