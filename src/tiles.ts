@@ -20,7 +20,7 @@ let avifReady: Promise<unknown> | undefined;
 
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 
-/** One icon's pixels from R2, where a copy of each is kept for serving. */
+/** One icon's pixels from R2, where icons were kept before the catalog held them. */
 async function storedIcon(env: Env, key: string): Promise<Uint8Array | null> {
   const object = await env.BUCKET.get(`icons/${key}`);
   if (!object) return null;
@@ -122,13 +122,8 @@ export async function renderTile(
 
 /** A stored icon as a PNG, for showing a site's past icons individually. */
 export async function iconPng(env: Env, key: string): Promise<Uint8Array | null> {
-  let icon = await storedIcon(env, key);
-  if (!icon) {
-    // The copy for serving is written after the catalog's; if that write was lost, make it now.
-    [icon] = await env.CATALOG.getByName('catalog').getIcons([key]);
-    if (!icon) return null;
-    await env.BUCKET.put(`icons/${key}`, icon);
-  }
+  const [icon] = await loadIcons(env, [key]);
+  if (!icon) return null;
   const image = new PhotonImage(icon, ICON_SIZE, ICON_SIZE);
   const png = image.get_bytes();
   image.free();

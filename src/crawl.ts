@@ -246,15 +246,5 @@ export async function crawlBatch(
       }
     }),
   );
-  const added = new Set(await timing.step('save', () => catalog.saveResults(run, results)));
-  // The site serves single icons (a popover's history) from R2, so visitors never reach
-  // the catalog. Only icons nobody had before are written, a few per batch after the
-  // first crawl.
-  const fresh = new Map<string, Uint8Array>();
-  for (const r of results) if (r.icon && r.rgba && added.has(r.icon)) fresh.set(r.icon, r.rgba);
-  await timing.step('copies', () =>
-    mapConcurrent([...fresh], FETCH_CONCURRENCY, ([icon, rgba]) =>
-      env.BUCKET.put(`icons/${icon}`, rgba),
-    ),
-  );
+  await timing.step('save', () => catalog.saveResults(run, results));
 }

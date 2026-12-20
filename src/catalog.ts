@@ -387,14 +387,10 @@ export class Catalog extends DurableObject<Env> {
     return { title: origin.title, preview: origin.preview, history };
   }
 
-  /**
-   * Returns the icons in `results` that the catalog did not hold before, so the caller can
-   * also put those where the site serves single icons from.
-   */
-  async saveResults(runId: number, results: CrawlResult[]): Promise<string[]> {
+  async saveResults(runId: number, results: CrawlResult[]): Promise<void> {
     const run = this.#run(runId);
-    if (!run || run.state === 'failed' || run.state === 'published') return [];
-    const added = this.putIcons(
+    if (!run || run.state === 'failed' || run.state === 'published') return;
+    this.putIcons(
       results.flatMap((r) => (r.icon && r.rgba ? [[r.icon, r.rgba] as [string, Uint8Array]] : [])),
     );
     const time = now();
@@ -565,9 +561,10 @@ export class Catalog extends DurableObject<Env> {
     );
     if (unused.length > 0) {
       for (const icon of unused) this.#sql.exec('DELETE FROM icons WHERE icon = ?', icon);
+      // Icons crawled before the catalog kept pixels may still have a file in R2.
       await this.#enqueue([{ type: 'gc', keys: unused.map((icon) => `icons/${icon}`) }], 10);
     }
-    if (run.state === 'building') return added; // late arrivals: stored, but the count is closed
+    if (run.state === 'building') return; // late arrivals: stored, but the count is closed
     this.#sql.exec(
       `UPDATE runs SET processed = processed + ?, updated = updated + ?, unchanged = unchanged + ?,
          failed = failed + ?, skipped = skipped + ?, filtered = filtered + ?,
@@ -585,25 +582,21 @@ export class Catalog extends DurableObject<Env> {
     );
     await this.#maybeFinishCrawl(runId);
     this.#broadcast();
-    return added;
   }
 
   // ---- Icon pixels ------------------------------------------------------------------
 
-  /** Stores icons the catalog does not hold yet; returns the names of those it added. */
-  putIcons(icons: [icon: string, rgba: Uint8Array][]): string[] {
-    const added: string[] = [];
+  /** Stores icons the catalog does not hold yet. */
+  putIcons(icons: [icon: string, rgba: Uint8Array][]): void {
     for (const [icon, rgba] of icons) {
       if (rgba.byteLength !== ICON_BYTES) continue;
-      const row = this.#all(
-        'INSERT INTO icons (icon, rgba) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING icon',
+      this.#sql.exec(
+        'INSERT INTO icons (icon, rgba) VALUES (?, ?) ON CONFLICT DO NOTHING',
         icon,
         // A copy: the bytes may be a view into a larger buffer.
         rgba.slice().buffer,
       );
-      if (row.length > 0) added.push(icon);
     }
-    return added;
   }
 
   /** The pixels of each icon asked for, in the same order; null for one not held. */

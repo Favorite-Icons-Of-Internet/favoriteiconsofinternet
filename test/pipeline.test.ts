@@ -399,14 +399,15 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
 
   // ---- A site already on the map starts labelling itself adult ----
   const gone = (await catalog.getSite('top9.test')) as SiteInfo;
-  expect(await testEnv.BUCKET.head(`icons/${gone.history[0].icon}`)).not.toBeNull();
+  expect((await catalog.getIcons([gone.history[0].icon]))[0]).not.toBeNull();
   sites.get('top9.test')!.rated = true;
   const cleaned = await crawl(queued);
   expect(cleaned.icons).toBe(again.icons - 1);
   expect((await placed(cleaned)).flat()).not.toContain('top9.test');
-  // Nothing of it is kept: no title, no history, and its icon file is deleted.
+  // Nothing of it is kept: no title, no history, and its icon is deleted.
   expect(await catalog.getSite('top9.test')).toEqual({ title: null, preview: null, history: [] });
-  expect(await testEnv.BUCKET.head(`icons/${gone.history[0].icon}`)).toBeNull();
+  expect((await catalog.getIcons([gone.history[0].icon]))[0]).toBeNull();
+  expect((await get(`/icons/${gone.history[0].icon}.png`)).status).toBe(404);
   expect(await (await get('/api/search?q=top9.test')).json()).toEqual([]);
   expect(await (await get('/stats')).text()).toContain(
     'Sites left off the map by the content filter',
@@ -524,7 +525,7 @@ it('cuts a lost list of sites in three, and fails a site that is lost alone', as
   expect(job).toMatchObject({ event: 'job', type: 'crawl', size: 17, attempt: 1 });
   expect(job.queued_ms).toBeGreaterThanOrEqual(1500);
   expect(Object.keys(job.steps).sort()).toEqual(
-    ['copies', 'filter', 'icon', 'page', 'save', 'site', 'sites', 'states'].sort(),
+    ['filter', 'icon', 'page', 'save', 'site', 'sites', 'states'].sort(),
   );
   expect(job.steps.site.n).toBe(17);
 
@@ -548,52 +549,45 @@ it('keeps icon pixels in the catalog, and adopts icons stored before it did', as
   for (let n = 0; n < 30; n++) sites.set(`px${n}.test`, { rank: 1000, fill: colour(500 + n) });
   const catalog = testEnv.CATALOG.getByName('catalog');
   const reads = vi.spyOn(testEnv.BUCKET, 'get');
-  const iconReads = () => reads.mock.calls.filter(([key]) => key.startsWith('icons/')).length;
+  const writes = vi.spyOn(testEnv.BUCKET, 'put');
+  const iconCalls = (spy: typeof reads | typeof writes) =>
+    spy.mock.calls.filter(([key]) => String(key).startsWith('icons/')).length;
+  const png = (icon: string) =>
+    worker.fetch(new Request(`https://example.test/icons/${icon}.png`), testEnv, {
+      waitUntil() {},
+      passThroughOnException() {},
+    } as any);
 
   await crawl(queued);
-  const site = (await catalog.getSite('px3.test')) as SiteInfo;
-  const icon = site.history[0].icon;
+  const iconOf = async (domain: string) =>
+    ((await catalog.getSite(domain)) as SiteInfo).history[0].icon;
+  const icon = await iconOf('px3.test');
   expect((await catalog.getIcons([icon, null, 'f'.repeat(32)])).map((i) => i?.byteLength)).toEqual([
     4096,
     undefined,
     undefined,
   ]);
-  // Tiles and the social image took their icons from the catalog, none from R2 ...
-  expect(iconReads()).toBe(0);
-  // ... while a copy of each sits in R2 for the page that shows one icon.
-  expect(await testEnv.BUCKET.head(`icons/${icon}`)).not.toBeNull();
-  expect(
-    (
-      await worker.fetch(new Request(`https://example.test/icons/${icon}.png`), testEnv, {
-        waitUntil() {},
-        passThroughOnException() {},
-      } as any)
-    ).status,
-  ).toBe(200);
-  reads.mockClear();
+  // Icons live in the catalog only: R2 is neither written nor read for them,
+  // by the crawl, the tiles, the social image or the page that shows one icon.
+  expect((await png(icon)).status).toBe(200);
+  expect(iconCalls(writes)).toBe(0);
+  expect(iconCalls(reads)).toBe(0);
+  expect(await testEnv.BUCKET.head(`icons/${icon}`)).toBeNull();
 
-  // As after the deploy: icons exist only in R2. The next build reads them there once.
+  // As after the deploy: older icons exist only in R2. They are read there once and adopted.
+  const all = await Promise.all([...sites.keys()].map(iconOf));
+  const pixels = await catalog.getIcons(all);
+  await Promise.all(all.map((name, n) => testEnv.BUCKET.put(`icons/${name}`, pixels[n]!)));
   await runInDurableObject(catalog, (_instance, state) => {
     state.storage.sql.exec('DELETE FROM icons');
   });
+  reads.mockClear();
+  expect((await png(await iconOf('px4.test'))).status).toBe(200); // one icon, adopted on view
+  expect(iconCalls(reads)).toBe(1);
   await crawl(queued, true);
-  expect(iconReads()).toBeGreaterThanOrEqual(30);
-  expect((await catalog.getIcons([icon]))[0]?.byteLength).toBe(4096);
+  expect(iconCalls(reads)).toBeGreaterThanOrEqual(29);
+  expect((await catalog.getIcons(all)).every((i) => i?.byteLength === 4096)).toBe(true);
   reads.mockClear();
   await crawl(queued, true);
-  expect(iconReads()).toBe(0);
-
-  // A serving copy that went missing is made again from the catalog.
-  const other = ((await catalog.getSite('px4.test')) as SiteInfo).history[0].icon;
-  await testEnv.BUCKET.delete(`icons/${other}`);
-  const again = await worker.fetch(
-    new Request(`https://example.test/icons/${other}.png`),
-    testEnv,
-    {
-      waitUntil() {},
-      passThroughOnException() {},
-    } as any,
-  );
-  expect(again.status).toBe(200);
-  expect(await testEnv.BUCKET.head(`icons/${other}`)).not.toBeNull();
+  expect(iconCalls(reads)).toBe(0);
 });

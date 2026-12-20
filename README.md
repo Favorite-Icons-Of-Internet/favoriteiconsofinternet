@@ -88,8 +88,7 @@ of the same domain count once.
 
 - Original files are never stored: only the 32×32 normalised copy and metadata. The
   pixels live in the catalog's database beside the sites that use them (one row per
-  distinct icon), so a tile's hundred icons are read in one call. A copy of each is also
-  kept in R2 (`icons/<hash>`) for the page that shows a single icon.
+  distinct icon), so a tile's hundred icons are read in one call.
 - Each site has a history of every distinct icon it has shown, with the date each was
   introduced. The popover shows them all, along with the page title and the social
   preview image (loaded from the site itself; only its URL is stored).
