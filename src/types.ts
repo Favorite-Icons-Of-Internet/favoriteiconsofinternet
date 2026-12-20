@@ -190,3 +190,11 @@ export interface MapInfo {
   /** Ordered by rank bucket; the page shows them left to right, top to bottom. */
   tiles: TileRef[];
 }
+
+/** Sites that failed in the newest crawl but still hold an icon from an earlier one. */
+export interface LostSites {
+  run: number;
+  reasons: { reason: string; count: number }[];
+  /** The sites for the reason asked about; empty when none was. */
+  sites: { domain: string; origin: string; http_status: number | null }[];
+}

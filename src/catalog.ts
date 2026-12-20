@@ -10,6 +10,7 @@ import {
 import { hostOf } from './crux';
 import { hash64, hex64 } from './hash';
 import type {
+  LostSites,
   CellDetails,
   CrawlResult,
   Env,
@@ -995,6 +996,33 @@ export class Catalog extends DurableObject<Env> {
             stats: published.stats ? (JSON.parse(published.stats) as RunStats) : null,
           }
         : null,
+    };
+  }
+
+  /**
+   * Sites that failed in the newest crawl although an earlier crawl got their icon: how
+   * many for each reason, and up to `limit` of the sites for one reason, top-ranked first.
+   */
+  lostSites(reason: string | null, limit = 500): LostSites {
+    const run = this.#newestRun()?.id ?? 0;
+    const where = "run = ? AND status = 'failed' AND icon IS NOT NULL";
+    return {
+      run,
+      reasons: this.#all<{ reason: string; count: number }>(
+        `SELECT error AS reason, COUNT(*) AS count FROM origins WHERE ${where}
+          GROUP BY error ORDER BY count DESC`,
+        run,
+      ),
+      sites:
+        reason === null
+          ? []
+          : this.#all<{ domain: string; origin: string; http_status: number | null }>(
+              `SELECT domain, origin, http_status FROM origins WHERE ${where} AND error = ?
+                ORDER BY rank, domain LIMIT ?`,
+              run,
+              reason,
+              limit,
+            ),
     };
   }
 

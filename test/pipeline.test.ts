@@ -418,6 +418,19 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   );
   expect(redonePlaces).not.toEqual(now);
 
+  // ---- The admin's report of sites that have an icon but failed this time ----
+  sites.get('top7.test')!.down = true;
+  await crawl(queued);
+  sites.get('top7.test')!.down = false;
+  const lost = await catalog.lostSites('fetch failed');
+  expect(lost.reasons).toContainEqual({ reason: 'fetch failed', count: 1 });
+  expect(lost.sites.map((site) => site.domain)).toEqual(['top7.test']);
+  expect((await admin('/admin/lost', asUser('a-visitor'))).status).toBe(403);
+  const lostHtml = await (
+    await admin('/admin/lost?reason=fetch%20failed', asUser('the-admin'))
+  ).text();
+  expect(lostHtml).toContain('>top7.test</a>');
+
   // ---- A site already on the map starts labelling itself adult ----
   const gone = (await catalog.getSite('top9.test')) as SiteInfo;
   expect((await catalog.getIcons([gone.history[0].icon]))[0]).not.toBeNull();
