@@ -388,8 +388,28 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   );
   expect(statsHtml).not.toContain('<form');
 
+  // ---- Cancelling the crawl in progress, without starting another ----
+  const cancel = (headers: Record<string, string>) =>
+    admin('/admin/cancel', { ...headers, origin: 'https://example.test' }, { method: 'POST' });
+  expect(await (await admin('/admin', asUser('the-admin'))).text()).toContain(
+    'action="/admin/cancel"',
+  );
+  expect((await cancel(asUser('a-visitor'))).status).toBe(403);
+  expect((await catalog.snapshot()).run?.state).toBe('ingesting');
+  expect((await cancel(asUser('the-admin'))).headers.get('location')).toBe(
+    'https://example.test/admin?done=cancelled',
+  );
+  expect((await catalog.snapshot()).run).toMatchObject({ id: 5, state: 'failed' });
+  expect((await catalog.snapshot()).published?.id).toBe(4); // the map is untouched
+  expect((await cancel(asUser('the-admin'))).headers.get('location')).toBe(
+    'https://example.test/admin?done=idle',
+  );
+  expect(await (await admin('/admin', asUser('the-admin'))).text()).not.toContain(
+    'action="/admin/cancel"',
+  );
+
   // ---- A crawl that gives every site a new place ----
-  await drain(queued); // the crawl just started from the admin page
+  await drain(queued); // what the cancelled crawl had queued does nothing
   await drain(queued);
   const before = (await catalog.getMap()) as MapInfo;
   const again = await crawl(queued, true);

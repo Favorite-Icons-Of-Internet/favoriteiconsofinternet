@@ -288,6 +288,8 @@ const ADMIN_MESSAGES: Record<string, string> = {
   limit: 'Choose how many sites to crawl.',
   busy: 'A crawl is already in progress; it was left running.',
   page: 'The map page is being rewritten from the published crawl.',
+  cancelled: 'The crawl was cancelled. The map is unchanged.',
+  idle: 'No crawl is in progress.',
 };
 
 /** The admin page: reached only by a system admin signed in through StartupAPI. */
@@ -307,6 +309,11 @@ function adminPage(env: Env, snapshot: Snapshot, databaseBytes: number, url: URL
 ${message ? `<p class="note" role="status">${esc(message)}</p>` : ''}
 <h2>Latest crawl</h2>
 <crawl-progress>${runSummary(snapshot.run)}</crawl-progress>
+${
+  snapshot.run && snapshot.run.state !== 'published' && snapshot.run.state !== 'failed'
+    ? `<form class="start" method="post" action="/admin/cancel"><button>Cancel this crawl</button></form>`
+    : ''
+}
 <h2>Start a crawl</h2>
 <p>A crawl also starts by itself on the 16th of each month.</p>
 <form class="start" method="post" action="/admin/run">
@@ -550,6 +557,9 @@ async function handleAdmin(request: Request, env: Env, url: URL): Promise<Respon
       form.get('retry') !== null,
     );
     return back(run.id === before ? 'busy' : 'started');
+  }
+  if (url.pathname === '/admin/cancel') {
+    return back((await catalog.cancelRun()) ? 'cancelled' : 'idle');
   }
   if (url.pathname === '/admin/page') {
     await env.QUEUE.send({ type: 'page' });
