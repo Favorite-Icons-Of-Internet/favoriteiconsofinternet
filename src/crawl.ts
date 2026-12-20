@@ -200,15 +200,14 @@ async function fetchIcon(
             last_modified: lastModified,
           };
         }
-      } else {
-        const key = `icons/${icon}`;
-        if (!(await env.BUCKET.head(key))) await env.BUCKET.put(key, thumbnail.rgba);
       }
       return {
         ...target,
         status: 'updated',
         http_status: 200,
         icon,
+        // New to this site: the catalog keeps the pixels, with the site's record.
+        rgba: match ? undefined : thumbnail.rgba,
         changed: icon !== prev?.icon,
         hue: match ? match.hue : thumbnail.hue,
         fingerprint: thumbnail.fingerprint,
