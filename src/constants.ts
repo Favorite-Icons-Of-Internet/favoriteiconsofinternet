@@ -24,6 +24,9 @@ export const MAX_ICON_DIMENSION = 2048;
 /** After this many consecutive failures a domain is only retried every third month. */
 export const MAX_FAILURES = 3;
 export const FAILURE_RETRY_SECONDS = 80 * 24 * 3600;
+/** A failure adds to the count only this long after the previous check, so several crawls
+ *  in one day count as one failure. */
+export const FAILURE_COUNT_SECONDS = 20 * 3600;
 
 /** Tiles rendered into the HTML (the centre 11×11); the rest are added by the web component. */
 export const SSR_TILES = 121;
