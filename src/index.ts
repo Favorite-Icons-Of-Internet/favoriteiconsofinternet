@@ -12,12 +12,12 @@ async function handleMessage(env: Env, message: WorkMessage, timing: Timing): Pr
   const catalog = env.CATALOG.getByName('catalog');
   switch (message.type) {
     case 'ingest': {
-      const total = await ingest(env, message.run, message.limit);
+      const total = await ingest(env, message.run, message.limit, message.onlyNew);
       console.log(JSON.stringify({ event: 'ingested', run: message.run, total }));
       break;
     }
     case 'crawl':
-      await crawlBatch(env, message.run, message.targets, timing);
+      await crawlBatch(env, message.run, message.targets, timing, message.onlyNew);
       break;
     case 'tile':
       await renderTile(env, message.sig, message.entries, timing);
@@ -49,7 +49,7 @@ async function handleLost(env: Env, message: WorkMessage): Promise<void> {
     console.error(JSON.stringify({ event: 'message_lost', type: message.type }));
     return;
   }
-  const { run, targets } = message;
+  const { run, targets, onlyNew } = message;
   if (targets.length <= 1) {
     console.error(
       JSON.stringify({ event: 'site_lost', run, domains: targets.map((t) => t.domain) }),
@@ -63,7 +63,7 @@ async function handleLost(env: Env, message: WorkMessage): Promise<void> {
   const size = Math.ceil(targets.length / LOST_SPLIT);
   const parts: WorkMessage[] = [];
   for (let i = 0; i < targets.length; i += size)
-    parts.push({ type: 'crawl', run, targets: targets.slice(i, i + size) });
+    parts.push({ type: 'crawl', run, targets: targets.slice(i, i + size), onlyNew });
   console.log(
     JSON.stringify({ event: 'batch_split', run, sites: targets.length, parts: parts.length }),
   );

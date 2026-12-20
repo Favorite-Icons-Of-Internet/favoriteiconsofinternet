@@ -6,7 +6,12 @@ import type { Env, Target, WorkMessage } from './types';
 const MESSAGES_PER_SEND = 25;
 
 /** Streams the CrUX list and fans it out to the queue, a batch of sites per message. */
-export async function ingest(env: Env, run: number, limit: number): Promise<number> {
+export async function ingest(
+  env: Env,
+  run: number,
+  limit: number,
+  onlyNew = false,
+): Promise<number> {
   const response = await fetch(env.CRUX_LIST_URL, { headers: { 'user-agent': USER_AGENT } });
   if (!response.ok || !response.body) throw new Error(`CrUX list: HTTP ${response.status}`);
   const gzip = new URL(env.CRUX_LIST_URL).pathname.endsWith('.gz');
@@ -16,7 +21,7 @@ export async function ingest(env: Env, run: number, limit: number): Promise<numb
   let messages: { body: WorkMessage }[] = [];
   const flush = async (force: boolean) => {
     if (targets.length >= ORIGINS_PER_MESSAGE || (force && targets.length > 0)) {
-      messages.push({ body: { type: 'crawl', run, targets } });
+      messages.push({ body: { type: 'crawl', run, targets, ...(onlyNew && { onlyNew }) } });
       targets = [];
     }
     if (messages.length >= MESSAGES_PER_SEND || (force && messages.length > 0)) {
