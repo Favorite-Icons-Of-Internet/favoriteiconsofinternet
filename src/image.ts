@@ -2,6 +2,7 @@ import { PhotonImage, resize, SamplingFilter } from '@cf-wasm/photon';
 import { initWasm, Resvg } from '@resvg/resvg-wasm';
 import resvgWasm from '@resvg/resvg-wasm/index_bg.wasm';
 import { ICON_BYTES, ICON_SIZE, MAX_ICON_DIMENSION } from './constants';
+import { imageSize } from './imagesize';
 
 export interface Thumbnail {
   /** ICON_SIZE × ICON_SIZE straight-alpha RGBA. */
@@ -48,6 +49,11 @@ async function renderSvg(
 }
 
 function decodeRaster(bytes: Uint8Array): { rgba: Uint8Array; width: number; height: number } {
+  // Refuse a huge image by the size its header declares, before decoding: decoding is
+  // what uses the memory, and one such icon would take the whole Worker down.
+  const declared = imageSize(bytes);
+  if (declared && (declared.width > MAX_ICON_DIMENSION || declared.height > MAX_ICON_DIMENSION))
+    throw new Error('too large');
   // Handles PNG, JPEG, GIF, WebP, BMP and ICO (largest entry).
   const image = PhotonImage.new_from_byteslice(bytes);
   try {
