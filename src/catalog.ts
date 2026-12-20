@@ -305,6 +305,35 @@ export class Catalog extends DurableObject<Env> {
   }
 
   /**
+   * Builds a new map of the top `limit` sites from what the catalog already holds, without
+   * crawling: every site in those rank buckets that has an icon, as its last crawl left it.
+   * `force` and `relayout` mean what they do for `startRun`.
+   */
+  async rebuildMap(limit: number, force = false, relayout = false): Promise<RunInfo> {
+    const newest = this.#newestRun();
+    if (newest && newest.state !== 'published' && newest.state !== 'failed') {
+      if (!force) return toInfo(newest);
+      this.#fail(newest.id, 'superseded by a newer run');
+    }
+    const time = now();
+    const { id } = this.#one<{ id: number }>(
+      `INSERT INTO runs (state, lim, started_at, crawl_started_at, progress_at, relayout, total, note)
+       VALUES ('building', ?, ?, ?, ?, ?, 0, ?) RETURNING id`,
+      limit,
+      time,
+      time,
+      time,
+      relayout ? 1 : 0,
+      'map rebuilt from the icons already collected; no site was crawled',
+    )!;
+    // The map is built from the sites that belong to its run.
+    this.#sql.exec('UPDATE origins SET run = ? WHERE rank <= ?', id, limit);
+    await this.#startBuild(id);
+    this.#broadcast();
+    return toInfo(this.#run(id)!);
+  }
+
+  /**
    * Stops the crawl in progress, if there is one, without starting another. The published
    * map stays as it is. Work already queued for the crawl finds it stopped and does nothing.
    */

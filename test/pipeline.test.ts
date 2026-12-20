@@ -665,3 +665,41 @@ it('counts one failure a day, skips a site after three, and tries it again when 
   expect(await run(true)).toEqual({ failed: 1, skipped: 0 });
   expect(await failures()).toBe(1);
 }, 60_000);
+
+it('rebuilds the map for a chosen number of sites without crawling', async () => {
+  sites = new Map();
+  // Buckets of their own, so sites left in the catalog by other tests stay out of it.
+  for (let n = 0; n < 12; n++) sites.set(`first${n}.test`, { rank: 10, fill: colour(700 + n) });
+  for (let n = 0; n < 9; n++) sites.set(`second${n}.test`, { rank: 20, fill: colour(800 + n) });
+  const catalog = testEnv.CATALOG.getByName('catalog');
+  const hostsOf = async (map: MapInfo) =>
+    (await Promise.all(map.tiles.map((tile) => tileHosts(tile.sig))))
+      .flat()
+      .filter((host) => host !== null)
+      .sort();
+  const firsts = [...sites.keys()].filter((host) => host.startsWith('first')).sort();
+  await crawl(queued);
+
+  const fetched = vi.fn(fakeFetch);
+  vi.stubGlobal('fetch', fetched);
+  const rebuild = async (limit: number, relayout = false) => {
+    const run = await catalog.rebuildMap(limit, false, relayout);
+    await drain(queued);
+    await drain(queued);
+    expect((await catalog.snapshot()).run).toMatchObject({ id: run.id, state: 'published', limit });
+    return (await catalog.getMap()) as MapInfo;
+  };
+  const small = await rebuild(10);
+  expect(await hostsOf(small)).toEqual(firsts);
+  expect(small.icons).toBe(12);
+  const larger = await rebuild(20, true);
+  expect(await hostsOf(larger)).toEqual([...sites.keys()].sort());
+  // Nothing was asked of any site, the site list or the family filter.
+  expect(fetched).not.toHaveBeenCalled();
+
+  // A crawl in progress is left alone unless it is to be abandoned.
+  const running = await catalog.startRun(5000);
+  expect((await catalog.rebuildMap(10)).id).toBe(running.id);
+  expect((await catalog.rebuildMap(10, true)).id).toBe(running.id + 1);
+  expect(queued.some((message) => message.type === 'crawl')).toBe(false);
+});
