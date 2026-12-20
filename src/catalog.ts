@@ -304,6 +304,18 @@ export class Catalog extends DurableObject<Env> {
     return toInfo(this.#run(row.id)!);
   }
 
+  /**
+   * Stops the crawl in progress, if there is one, without starting another. The published
+   * map stays as it is. Work already queued for the crawl finds it stopped and does nothing.
+   */
+  async cancelRun(): Promise<boolean> {
+    const newest = this.#newestRun();
+    if (!newest || newest.state === 'published' || newest.state === 'failed') return false;
+    this.#fail(newest.id, 'cancelled');
+    await this.ctx.storage.deleteAlarm();
+    return true;
+  }
+
   /** Called once the whole list has been queued: `total` sites are on their way. */
   async ingestDone(runId: number, total: number): Promise<void> {
     const run = this.#run(runId);
