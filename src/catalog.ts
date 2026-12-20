@@ -675,7 +675,13 @@ export class Catalog extends DurableObject<Env> {
     // map, so they cannot be carried over: the first map under this scheme starts afresh.
     const legacy = this.#one('SELECT 1 FROM map_tiles LIMIT 1') !== undefined;
     if (legacy) this.#sql.exec('DELETE FROM map_tiles');
-    if (everything || legacy) {
+    if (everything) {
+      // A new place means a new turn in the mixed order too: handing the freed cells out
+      // in the old order would put every site back where it was.
+      this.#sql.exec(
+        'UPDATE origins SET slot_tile = NULL, slot_cell = NULL, shuffle = random() WHERE icon IS NOT NULL',
+      );
+    } else if (legacy) {
       this.#sql.exec(
         'UPDATE origins SET slot_tile = NULL, slot_cell = NULL WHERE slot_tile IS NOT NULL',
       );
@@ -990,6 +996,11 @@ export class Catalog extends DurableObject<Env> {
           }
         : null,
     };
+  }
+
+  /** How much storage the catalog's database takes right now, in bytes. */
+  databaseSize(): number {
+    return this.#sql.databaseSize;
   }
 
   /** Every crawl ever started, newest first. Runs are never deleted. */

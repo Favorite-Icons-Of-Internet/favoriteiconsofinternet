@@ -1,4 +1,4 @@
-import { FETCH_TIMEOUT_MS, MAX_HTML_BYTES, USER_AGENT } from './constants';
+import { MAX_HTML_BYTES, SITE_TIMEOUT_MS, USER_AGENT } from './constants';
 import type { PageInfo } from './types';
 
 const ENTITIES: Record<string, string> = {
@@ -107,10 +107,12 @@ function scoreLink(rel: string[], sizes: string | null, type: string | null, hre
 /**
  * Fetches a site's home page and returns the icon URLs worth trying, best first, always
  * ending with /favicon.ico, plus the page's title and social preview image URL when the
- * page could be read. Reads no further than the start of <body>.
+ * page could be read. Reads no further than the start of <body>. `signal` ends the work when
+ * the site's time is up.
  */
 export async function discoverIcons(
   origin: string,
+  signal: AbortSignal = AbortSignal.timeout(SITE_TIMEOUT_MS),
 ): Promise<{ candidates: string[]; pageStatus: number; page?: PageInfo; adult: boolean }> {
   const candidates: string[] = [];
   const add = (url: string) => {
@@ -126,7 +128,7 @@ export async function discoverIcons(
         accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5',
       },
       redirect: 'follow',
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+      signal,
     });
     pageStatus = response.status;
     let base = response.url || origin + '/';

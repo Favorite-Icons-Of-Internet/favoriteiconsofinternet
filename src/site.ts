@@ -291,7 +291,14 @@ const ADMIN_MESSAGES: Record<string, string> = {
 };
 
 /** The admin page: reached only by a system admin signed in through StartupAPI. */
-function adminPage(env: Env, snapshot: Snapshot, url: URL): string {
+/** A size in bytes, in the unit that reads best. */
+function size(bytes: number): string {
+  if (bytes >= 1e9) return `${(bytes / 1e9).toFixed(2)} GB`;
+  if (bytes >= 1e6) return `${(bytes / 1e6).toFixed(1)} MB`;
+  return `${Math.ceil(bytes / 1e3)} kB`;
+}
+
+function adminPage(env: Env, snapshot: Snapshot, databaseBytes: number, url: URL): string {
   const preferred = Number(env.CRAWL_LIMIT);
   const message = ADMIN_MESSAGES[url.searchParams.get('done') ?? ''];
   const body = `<main class="page">
@@ -312,6 +319,8 @@ ${LIMITS.map((limit) => `<option value="${limit}"${limit === preferred ? ' selec
 <label class="check"><input type="checkbox" name="retry" value="1"> Try again the sites being skipped after repeated failures</label>
 <button>Start crawl</button>
 </form>
+<h2>Storage</h2>
+<p>The catalog database (sites, their history and every icon) takes <strong>${size(databaseBytes)}</strong> right now.</p>
 <h2>Map page</h2>
 <p>The map page is a file written when a crawl is published. Rewrite it after a deploy that changes its HTML.</p>
 <form class="start" method="post" action="/admin/page"><button>Rewrite the map page</button></form>
@@ -480,7 +489,11 @@ async function handleAdmin(request: Request, env: Env, url: URL): Promise<Respon
   const back = (done: string) => Response.redirect(`${url.origin}/admin?done=${done}`, 303);
 
   if (request.method === 'GET' && url.pathname === '/admin') {
-    return new Response(adminPage(env, await catalog.snapshot(), url), {
+    const [snapshot, databaseBytes] = await Promise.all([
+      catalog.snapshot(),
+      catalog.databaseSize(),
+    ]);
+    return new Response(adminPage(env, snapshot, databaseBytes, url), {
       headers: { ...HTML, 'cache-control': 'private, no-store' },
     });
   }
