@@ -1,6 +1,6 @@
 import { DurableObject } from 'cloudflare:workers';
 import { mapConcurrent } from './concurrent';
-import { FETCH_CONCURRENCY, FILTER_REASONS, ICONS_PER_TILE } from './constants';
+import { FETCH_CONCURRENCY, FILTER_REASONS, ICON_BYTES, ICONS_PER_TILE } from './constants';
 import { hostOf } from './crux';
 import { hash64, hex64 } from './hash';
 import type {
@@ -109,6 +109,12 @@ CREATE TABLE IF NOT EXISTS tiles (
 CREATE INDEX IF NOT EXISTS tiles_sig ON tiles (sig);
 CREATE INDEX IF NOT EXISTS tiles_dsig ON tiles (dsig);
 CREATE INDEX IF NOT EXISTS tiles_tile ON tiles (tile_id, run);
+-- The normalised 32x32 pixels of every icon, beside the sites that use them, so a tile's
+-- hundred icons come back in one call. Keyed by the hash of the pixels: sites share rows.
+CREATE TABLE IF NOT EXISTS icons (
+  icon TEXT PRIMARY KEY,
+  rgba BLOB NOT NULL
+) WITHOUT ROWID;
 `;
 
 /** Columns added after the first deploy; each fails harmlessly where it already exists. */
@@ -381,9 +387,16 @@ export class Catalog extends DurableObject<Env> {
     return { title: origin.title, preview: origin.preview, history };
   }
 
-  async saveResults(runId: number, results: CrawlResult[]): Promise<void> {
+  /**
+   * Returns the icons in `results` that the catalog did not hold before, so the caller can
+   * also put those where the site serves single icons from.
+   */
+  async saveResults(runId: number, results: CrawlResult[]): Promise<string[]> {
     const run = this.#run(runId);
-    if (!run || run.state === 'failed' || run.state === 'published') return;
+    if (!run || run.state === 'failed' || run.state === 'published') return [];
+    const added = this.putIcons(
+      results.flatMap((r) => (r.icon && r.rgba ? [[r.icon, r.rgba] as [string, Uint8Array]] : [])),
+    );
     const time = now();
     const counts = { updated: 0, unchanged: 0, failed: 0, skipped: 0, filtered: 0, unchecked: 0 };
     const dropped: string[] = []; // icons of adult sites, to delete if no other site has them
@@ -551,9 +564,10 @@ export class Catalog extends DurableObject<Env> {
       (icon) => !this.#one('SELECT 1 FROM history WHERE icon = ? LIMIT 1', icon),
     );
     if (unused.length > 0) {
+      for (const icon of unused) this.#sql.exec('DELETE FROM icons WHERE icon = ?', icon);
       await this.#enqueue([{ type: 'gc', keys: unused.map((icon) => `icons/${icon}`) }], 10);
     }
-    if (run.state === 'building') return; // late arrivals: stored, but the count is closed
+    if (run.state === 'building') return added; // late arrivals: stored, but the count is closed
     this.#sql.exec(
       `UPDATE runs SET processed = processed + ?, updated = updated + ?, unchanged = unchanged + ?,
          failed = failed + ?, skipped = skipped + ?, filtered = filtered + ?,
@@ -571,6 +585,34 @@ export class Catalog extends DurableObject<Env> {
     );
     await this.#maybeFinishCrawl(runId);
     this.#broadcast();
+    return added;
+  }
+
+  // ---- Icon pixels ------------------------------------------------------------------
+
+  /** Stores icons the catalog does not hold yet; returns the names of those it added. */
+  putIcons(icons: [icon: string, rgba: Uint8Array][]): string[] {
+    const added: string[] = [];
+    for (const [icon, rgba] of icons) {
+      if (rgba.byteLength !== ICON_BYTES) continue;
+      const row = this.#all(
+        'INSERT INTO icons (icon, rgba) VALUES (?, ?) ON CONFLICT DO NOTHING RETURNING icon',
+        icon,
+        // A copy: the bytes may be a view into a larger buffer.
+        rgba.slice().buffer,
+      );
+      if (row.length > 0) added.push(icon);
+    }
+    return added;
+  }
+
+  /** The pixels of each icon asked for, in the same order; null for one not held. */
+  getIcons(icons: (string | null)[]): (Uint8Array | null)[] {
+    return icons.map((icon) => {
+      if (!icon) return null;
+      const row = this.#one<{ rgba: ArrayBuffer }>('SELECT rgba FROM icons WHERE icon = ?', icon);
+      return row ? new Uint8Array(row.rgba) : null;
+    });
   }
 
   // ---- Map layout -------------------------------------------------------------------

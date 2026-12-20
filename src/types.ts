@@ -75,6 +75,8 @@ export interface CrawlResult extends Target {
   error?: string;
   /** Key of the normalised 32×32 icon in R2 (`icons/<icon>`). */
   icon?: string;
+  /** The icon's normalised pixels, sent when this site has not shown this icon before. */
+  rgba?: Uint8Array;
   /** True when `icon` differs from the one the catalog had. */
   changed?: boolean;
   hue?: number;

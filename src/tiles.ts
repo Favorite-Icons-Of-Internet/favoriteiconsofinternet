@@ -20,21 +20,38 @@ let avifReady: Promise<unknown> | undefined;
 
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 
+/** One icon's pixels from R2, where a copy of each is kept for serving. */
+async function storedIcon(env: Env, key: string): Promise<Uint8Array | null> {
+  const object = await env.BUCKET.get(`icons/${key}`);
+  if (!object) return null;
+  const bytes = new Uint8Array(await object.arrayBuffer());
+  return bytes.byteLength === ICON_BYTES ? bytes : null;
+}
+
+/**
+ * The pixels of many icons, in one call to the catalog. An icon from before the catalog
+ * kept pixels is read from R2 instead, and handed to the catalog for next time.
+ */
 async function loadIcons(
   env: Env,
   keys: (string | null)[],
   timing?: Timing,
 ): Promise<(Uint8Array | null)[]> {
-  const read = async (key: string) => {
-    const object = await env.BUCKET.get(`icons/${key}`);
-    if (!object) return null;
-    const bytes = new Uint8Array(await object.arrayBuffer());
-    return bytes.byteLength === ICON_BYTES ? bytes : null;
-  };
-  return mapConcurrent(keys, FETCH_CONCURRENCY, async (key) => {
-    if (!key) return null;
-    return timing ? timing.step('icon_read', () => read(key)) : read(key);
+  const time = <T>(name: string, work: () => Promise<T>) =>
+    timing ? timing.step(name, work) : work();
+  const catalog = env.CATALOG.getByName('catalog');
+  const icons = await time('icon_batch', () => catalog.getIcons(keys));
+  const missing = keys.flatMap((key, index) => (key && !icons[index] ? [{ key, index }] : []));
+  if (missing.length === 0) return icons;
+  const found: [string, Uint8Array][] = [];
+  await mapConcurrent(missing, FETCH_CONCURRENCY, async ({ key, index }) => {
+    const bytes = await time('icon_read', () => storedIcon(env, key));
+    if (!bytes) return;
+    icons[index] = bytes;
+    found.push([key, bytes]);
   });
+  if (found.length > 0) await time('icon_keep', () => catalog.putIcons(found));
+  return icons;
 }
 
 /** Copies one normalised icon into a larger RGBA canvas. */
@@ -105,8 +122,13 @@ export async function renderTile(
 
 /** A stored icon as a PNG, for showing a site's past icons individually. */
 export async function iconPng(env: Env, key: string): Promise<Uint8Array | null> {
-  const [icon] = await loadIcons(env, [key]);
-  if (!icon) return null;
+  let icon = await storedIcon(env, key);
+  if (!icon) {
+    // The copy for serving is written after the catalog's; if that write was lost, make it now.
+    [icon] = await env.CATALOG.getByName('catalog').getIcons([key]);
+    if (!icon) return null;
+    await env.BUCKET.put(`icons/${key}`, icon);
+  }
   const image = new PhotonImage(icon, ICON_SIZE, ICON_SIZE);
   const png = image.get_bytes();
   image.free();

@@ -200,15 +200,14 @@ async function fetchIcon(
             last_modified: lastModified,
           };
         }
-      } else {
-        const key = `icons/${icon}`;
-        if (!(await env.BUCKET.head(key))) await env.BUCKET.put(key, thumbnail.rgba);
       }
       return {
         ...target,
         status: 'updated',
         http_status: 200,
         icon,
+        // New to this site: the catalog keeps the pixels, with the site's record.
+        rgba: match ? undefined : thumbnail.rgba,
         changed: icon !== prev?.icon,
         hue: match ? match.hue : thumbnail.hue,
         fingerprint: thumbnail.fingerprint,
@@ -247,5 +246,15 @@ export async function crawlBatch(
       }
     }),
   );
-  await timing.step('save', () => catalog.saveResults(run, results));
+  const added = new Set(await timing.step('save', () => catalog.saveResults(run, results)));
+  // The site serves single icons (a popover's history) from R2, so visitors never reach
+  // the catalog. Only icons nobody had before are written, a few per batch after the
+  // first crawl.
+  const fresh = new Map<string, Uint8Array>();
+  for (const r of results) if (r.icon && r.rgba && added.has(r.icon)) fresh.set(r.icon, r.rgba);
+  await timing.step('copies', () =>
+    mapConcurrent([...fresh], FETCH_CONCURRENCY, ([icon, rgba]) =>
+      env.BUCKET.put(`icons/${icon}`, rgba),
+    ),
+  );
 }
