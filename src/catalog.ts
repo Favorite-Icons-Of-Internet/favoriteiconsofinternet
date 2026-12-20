@@ -678,10 +678,10 @@ export class Catalog extends DurableObject<Env> {
     if (everything) {
       // A new place means a new turn in the mixed order too: handing the freed cells out
       // in the old order would put every site back where it was.
-      this.#sql.exec(
-        'UPDATE origins SET slot_tile = NULL, slot_cell = NULL, shuffle = random() WHERE icon IS NOT NULL',
-      );
-    } else if (legacy) {
+      this.#sql.exec('UPDATE origins SET shuffle = random() WHERE icon IS NOT NULL');
+    }
+    if (everything || legacy) {
+      // Every place is freed, including those of sites that have just lost their icon.
       this.#sql.exec(
         'UPDATE origins SET slot_tile = NULL, slot_cell = NULL WHERE slot_tile IS NOT NULL',
       );
