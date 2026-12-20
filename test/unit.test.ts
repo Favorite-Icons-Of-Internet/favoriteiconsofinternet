@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { crawlOrigin } from '../src/crawl';
 import { readCruxList } from '../src/crux';
 import { cleanText, discoverIcons, sniffEncoding } from '../src/discover';
 import { HashSet64, hex64 } from '../src/hash';
@@ -302,5 +303,53 @@ describe('image size, read without decoding', () => {
     await expect(
       toThumbnail(hex('89504e470d0a1a0a 0000000d 49484452 00000020 00000020 0806000000')),
     ).rejects.toThrow('not a decodable image');
+  });
+});
+
+describe('time limit for one site', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  const target = { domain: 'slow.test', origin: 'https://slow.test', rank: 1 };
+  /** Answers the family filter, then hands the site's own requests to `site`. */
+  function stub(site: (url: string) => Promise<Response>): string[] {
+    const asked: string[] = [];
+    vi.stubGlobal('fetch', async (input: RequestInfo | URL) => {
+      const url = String(input instanceof Request ? input.url : input);
+      if (url.includes('dns-query')) return Response.json({});
+      asked.push(url);
+      return site(url);
+    });
+    return asked;
+  }
+  const never = () => new Promise<Response>(() => {});
+
+  it('gives up on a site that never answers, without waiting again for its icon', async () => {
+    const asked = stub(never);
+    const from = Date.now();
+    const result = await crawlOrigin({} as never, target as never, undefined, undefined, 200);
+    expect(result).toMatchObject({ status: 'failed', error: 'timeout' });
+    expect(Date.now() - from).toBeLessThan(1000);
+    expect(asked).toEqual(['https://slow.test/']);
+  });
+
+  it('keeps what the page said when only the icon is too slow', async () => {
+    const asked = stub((url) =>
+      url.endsWith('/')
+        ? Promise.resolve(
+            new Response('<title>Slow icon</title><body>', {
+              headers: { 'content-type': 'text/html' },
+            }),
+          )
+        : never(),
+    );
+    const result = await crawlOrigin({} as never, target as never, undefined, undefined, 200);
+    expect(result).toMatchObject({
+      status: 'failed',
+      error: 'timeout',
+      http_status: 200,
+      page: { title: 'Slow icon' },
+    });
+    // The first icon address used up the time; no other was tried.
+    expect(asked).toHaveLength(2);
   });
 });

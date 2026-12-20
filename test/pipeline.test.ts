@@ -362,6 +362,8 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   expect((await admin('/admin', asUser('a-visitor'))).status).toBe(403); // signed in, not an admin
   expect((await admin('/admin', asUser('the-admin', 'guess'))).status).toBe(403); // forged headers
   const adminHtml = await admin('/admin', asUser('the-admin'));
+  const adminText = await adminHtml.clone().text();
+  expect(adminText).toMatch(/catalog database .* takes <strong>[\d.]+ (kB|MB)<\/strong>/);
   expect(adminHtml.status).toBe(200);
   expect(await adminHtml.text()).toContain('action="/admin/run"');
   // Without the shared secret configured, nobody is an admin.
@@ -403,13 +405,18 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   // Within a bucket sites are mixed, not grouped by colour or name.
   const firstTile = now[0].map((host) => host.replace(/^www\./, ''));
   expect(firstTile).not.toEqual([...firstTile].sort());
+  // Asking again moves the sites again: the order is drawn afresh each time.
+  const redone = await crawl(queued, true);
+  const redonePlaces = await placed(redone);
+  expect(redonePlaces.flat().sort()).toEqual(now.flat().sort());
+  expect(redonePlaces).not.toEqual(now);
 
   // ---- A site already on the map starts labelling itself adult ----
   const gone = (await catalog.getSite('top9.test')) as SiteInfo;
   expect((await catalog.getIcons([gone.history[0].icon]))[0]).not.toBeNull();
   sites.get('top9.test')!.rated = true;
   const cleaned = await crawl(queued);
-  expect(cleaned.icons).toBe(again.icons - 1);
+  expect(cleaned.icons).toBe(redone.icons - 1);
   expect((await placed(cleaned)).flat()).not.toContain('top9.test');
   // Nothing of it is kept: no title, no history, and its icon is deleted.
   expect(await catalog.getSite('top9.test')).toEqual({ title: null, preview: null, history: [] });

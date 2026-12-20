@@ -17,7 +17,11 @@ export const LOST_QUEUE = 'favoriteiconsofinternet-lost';
 export const LOST_SPLIT = 3;
 /** Workers allow six simultaneous outbound connections per invocation. */
 export const FETCH_CONCURRENCY = 6;
-export const FETCH_TIMEOUT_MS = 10_000;
+/**
+ * How long one site gets for its home page and its icon together. A site that does not
+ * answer used to wait this long twice: once for the page, then again for /favicon.ico.
+ */
+export const SITE_TIMEOUT_MS = 10_000;
 export const MAX_HTML_BYTES = 512 * 1024;
 export const MAX_ICON_BYTES = 1024 * 1024;
 export const MAX_ICON_DIMENSION = 2048;

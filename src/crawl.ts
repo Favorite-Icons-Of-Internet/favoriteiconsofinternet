@@ -4,10 +4,10 @@ import {
   FAMILY_RECHECK_SECONDS,
   FAMILY_RETRY_MS,
   FETCH_CONCURRENCY,
-  FETCH_TIMEOUT_MS,
   FILTER_REASONS,
   MAX_FAILURES,
   MAX_ICON_BYTES,
+  SITE_TIMEOUT_MS,
   USER_AGENT,
 } from './constants';
 import { mapConcurrent } from './concurrent';
@@ -105,6 +105,7 @@ export async function crawlOrigin(
   target: Target,
   prev: PrevState | undefined,
   timing?: Timing,
+  limitMs = SITE_TIMEOUT_MS,
 ): Promise<CrawlResult> {
   const time = <T>(name: string, work: () => Promise<T>) =>
     timing ? timing.step(name, work) : work();
@@ -115,26 +116,53 @@ export async function crawlOrigin(
     if (Date.now() / 1000 - prev.checked_at < FAILURE_RETRY_SECONDS)
       return { ...target, status: 'skipped', family };
   }
-  const { candidates, pageStatus, page, adult } = await time('page', () =>
-    discoverIcons(target.origin),
+  // One clock for the whole site: its page and its icon share the time.
+  const signal = AbortSignal.timeout(limitMs);
+  const expired = new Promise<never>((_, reject) =>
+    signal.addEventListener('abort', () => reject(new Error('timed out'))),
   );
-  // A site that labels itself adult: its icon is not fetched.
-  if (adult) return { ...target, status: 'filtered', error: FILTER_REASONS.rating, family };
-  const result = await time('icon', () => fetchIcon(env, target, prev, candidates, pageStatus));
-  return { ...result, page, family };
+  expired.catch(() => {});
+  let pageStatus = 0;
+  let page: CrawlResult['page'];
+  try {
+    const found = await time('page', () =>
+      Promise.race([discoverIcons(target.origin, signal), expired]),
+    );
+    pageStatus = found.pageStatus;
+    page = found.page;
+    // A site that labels itself adult: its icon is not fetched.
+    if (found.adult) return { ...target, status: 'filtered', error: FILTER_REASONS.rating, family };
+    const result = await time('icon', () =>
+      Promise.race([fetchIcon(target, prev, found.candidates, pageStatus, signal), expired]),
+    );
+    return { ...result, page, family };
+  } catch (error) {
+    return {
+      ...target,
+      status: 'failed',
+      http_status: pageStatus || undefined,
+      error: describe(error),
+      page,
+      family,
+    };
+  }
 }
 
 async function fetchIcon(
-  env: Env,
   target: Target,
   prev: PrevState | undefined,
   candidates: string[],
   pageStatus: number,
+  signal: AbortSignal,
 ): Promise<CrawlResult> {
   let httpStatus = pageStatus;
   let lastError = 'no icon found';
 
   for (const url of candidates) {
+    if (signal.aborted) {
+      lastError = 'timeout';
+      break;
+    }
     try {
       const headers: Record<string, string> = {
         'user-agent': USER_AGENT,
@@ -148,7 +176,7 @@ async function fetchIcon(
       const response = await fetch(url, {
         headers,
         redirect: 'follow',
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+        signal,
       });
       httpStatus = response.status;
       if (response.status === 304) {
