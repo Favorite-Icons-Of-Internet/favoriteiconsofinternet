@@ -313,6 +313,7 @@ ${LIMITS.map((limit) => `<option value="${limit}"${limit === preferred ? ' selec
 </select></label>
 <label class="check"><input type="checkbox" name="force" value="1"> Abandon a crawl already in progress</label>
 <label class="check"><input type="checkbox" name="relayout" value="1"> Give every site a new place on the map (all tiles are drawn again)</label>
+<label class="check"><input type="checkbox" name="retry" value="1"> Try again the sites being skipped after repeated failures</label>
 <button>Start crawl</button>
 </form>
 <h2>Map page</h2>
@@ -503,6 +504,7 @@ async function handleAdmin(request: Request, env: Env, url: URL): Promise<Respon
       limit,
       form.get('force') !== null,
       form.get('relayout') !== null,
+      form.get('retry') !== null,
     );
     return back(run.id === before ? 'busy' : 'started');
   }

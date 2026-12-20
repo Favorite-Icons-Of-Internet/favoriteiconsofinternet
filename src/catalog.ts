@@ -1,6 +1,12 @@
 import { DurableObject } from 'cloudflare:workers';
 import { mapConcurrent } from './concurrent';
-import { FETCH_CONCURRENCY, FILTER_REASONS, ICON_BYTES, ICONS_PER_TILE } from './constants';
+import {
+  FAILURE_COUNT_SECONDS,
+  FETCH_CONCURRENCY,
+  FILTER_REASONS,
+  ICON_BYTES,
+  ICONS_PER_TILE,
+} from './constants';
 import { hostOf } from './crux';
 import { hash64, hex64 } from './hash';
 import type {
@@ -273,13 +279,16 @@ export class Catalog extends DurableObject<Env> {
   /**
    * `relayout` gives every site a new place when this run builds its map, instead of
    * keeping the places sites already have. Every tile is then rendered again.
+   * `retry` forgets past failures, so sites being skipped after repeated failures are
+   * tried again in this run.
    */
-  async startRun(limit: number, force = false, relayout = false): Promise<RunInfo> {
+  async startRun(limit: number, force = false, relayout = false, retry = false): Promise<RunInfo> {
     const newest = this.#newestRun();
     if (newest && newest.state !== 'published' && newest.state !== 'failed') {
       if (!force) return toInfo(newest);
       this.#fail(newest.id, 'superseded by a newer run');
     }
+    if (retry) this.#sql.exec('UPDATE origins SET fail_count = 0 WHERE fail_count > 0');
     const time = now();
     const row = this.#one<{ id: number }>(
       "INSERT INTO runs (state, lim, started_at, progress_at, relayout) VALUES ('ingesting', ?, ?, ?, ?) RETURNING id",
@@ -498,7 +507,11 @@ export class Catalog extends DurableObject<Env> {
              ON CONFLICT (domain) DO UPDATE SET ${PAGE_ON_CONFLICT}
                origin = excluded.origin, rank = excluded.rank, run = excluded.run, status = 'failed',
                http_status = excluded.http_status, error = excluded.error,
-               fail_count = origins.fail_count + 1, checked_at = excluded.checked_at`,
+               fail_count = origins.fail_count + (CASE WHEN origins.fail_count = 0
+                 OR origins.checked_at IS NULL
+                 OR excluded.checked_at - origins.checked_at >= ${FAILURE_COUNT_SECONDS}
+                 THEN 1 ELSE 0 END),
+               checked_at = excluded.checked_at`,
             r.domain,
             r.origin,
             r.rank,

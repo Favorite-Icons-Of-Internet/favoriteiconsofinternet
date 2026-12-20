@@ -591,3 +591,40 @@ it('keeps icon pixels in the catalog, and adopts icons stored before it did', as
   await crawl(queued, true);
   expect(iconCalls(reads)).toBe(0);
 });
+
+it('counts one failure a day, skips a site after three, and tries it again when asked', async () => {
+  sites = new Map([
+    ['up.test', { rank: 1000, fill: colour(1) }],
+    ['down.test', { rank: 1000, down: true }],
+  ]);
+  const catalog = testEnv.CATALOG.getByName('catalog');
+  const real = Date.now;
+  let ahead = 0;
+  vi.spyOn(Date, 'now').mockImplementation(() => real() + ahead);
+  const run = async (retry = false) => {
+    await catalog.startRun(5000, false, false, retry);
+    await drain(queued);
+    await drain(queued);
+    const { run } = await catalog.snapshot();
+    expect(run?.state).toBe('published');
+    return { failed: run!.failed, skipped: run!.skipped };
+  };
+  const failures = async () => (await catalog.getStates(['down.test']))[0].fail_count;
+
+  // Several crawls on one day count as a single failure.
+  for (let n = 0; n < 4; n++) expect(await run()).toEqual({ failed: 1, skipped: 0 });
+  expect(await failures()).toBe(1);
+
+  // A failure on each of three days, and the site is left alone.
+  for (let day = 0; day < 2; day++) {
+    ahead += 24 * 3600 * 1000;
+    expect(await run()).toEqual({ failed: 1, skipped: 0 });
+  }
+  expect(await failures()).toBe(3);
+  ahead += 24 * 3600 * 1000;
+  expect(await run()).toEqual({ failed: 0, skipped: 1 });
+
+  // Asking for another try clears the count, and the site is fetched again.
+  expect(await run(true)).toEqual({ failed: 1, skipped: 0 });
+  expect(await failures()).toBe(1);
+}, 60_000);

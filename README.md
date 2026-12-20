@@ -179,5 +179,7 @@ Designed so that a million sites fit inside the $5/month Workers Paid plan:
   sites). Beyond that it needs sharding.
 - The CSV mirror stops at one million; larger lists need the CrUX BigQuery dataset.
 - Some sites block requests from Workers; they show up under failures on `/stats`. A site
-  that fails three months running is retried only every third month.
+  that fails three crawls running is retried only every third month. Crawls within a day of
+  each other count as one failure, and the crawl form on `/admin` can clear the counts so
+  every skipped site is tried again.
 - Icons no site uses any more are left in R2 (4 KB each).
