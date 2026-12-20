@@ -14,11 +14,11 @@ changed, and re-renders the parts of the map that changed.
 Cron (monthly) ─► Catalog DO ─► Queue ─► Worker (queue consumer)
                    startRun               ingest : stream the CrUX list, 50 sites per message
                                           crawl  : home page → icon URL, title, preview image
-                                                   → download icon → 32×32 → R2
+                                                   → download icon → 32×32 → Catalog DO
                                           tile   : 100 icons → one AVIF tile → R2
                                           ▲
 Browser ─► Worker (SSR) ─► Catalog DO ────┘  results, slots, history, run state (SQLite)
-              └─► R2 (tiles, icons)          live progress over a hibernatable WebSocket
+              └─► R2 (tiles, pages)          live progress over a hibernatable WebSocket
 ```
 
 | Piece                             | Role                                                                               |
@@ -173,4 +173,3 @@ Designed so that a million sites fit inside the $5/month Workers Paid plan:
   that fails three crawls running is retried only every third month. Crawls within a day of
   each other count as one failure, and the crawl form on `/admin` can clear the counts so
   every skipped site is tried again.
-- Icons no site uses any more are left in R2 (4 KB each).

@@ -572,11 +572,7 @@ export class Catalog extends DurableObject<Env> {
     const unused = [...new Set(dropped)].filter(
       (icon) => !this.#one('SELECT 1 FROM history WHERE icon = ? LIMIT 1', icon),
     );
-    if (unused.length > 0) {
-      for (const icon of unused) this.#sql.exec('DELETE FROM icons WHERE icon = ?', icon);
-      // Icons crawled before the catalog kept pixels may still have a file in R2.
-      await this.#enqueue([{ type: 'gc', keys: unused.map((icon) => `icons/${icon}`) }], 10);
-    }
+    for (const icon of unused) this.#sql.exec('DELETE FROM icons WHERE icon = ?', icon);
     if (run.state === 'building') return; // late arrivals: stored, but the count is closed
     this.#sql.exec(
       `UPDATE runs SET processed = processed + ?, updated = updated + ?, unchanged = unchanged + ?,
@@ -610,17 +606,6 @@ export class Catalog extends DurableObject<Env> {
         rgba.slice().buffer,
       );
     }
-  }
-
-  /** Icons a site uses or once used whose pixels are not here yet, in order after `after`. */
-  missingIcons(after: string, limit: number): string[] {
-    return this.#all<{ icon: string }>(
-      `SELECT icon FROM (SELECT icon FROM origins WHERE icon IS NOT NULL
-                         UNION SELECT icon FROM history)
-        WHERE icon > ? AND icon NOT IN (SELECT icon FROM icons) ORDER BY icon LIMIT ?`,
-      after,
-      limit,
-    ).map((row) => row.icon);
   }
 
   /** The pixels of each icon asked for, in the same order; null for one not held. */

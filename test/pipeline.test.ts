@@ -551,7 +551,7 @@ it('cuts a lost list of sites in three, and fails a site that is lost alone', as
   expect(site?.history ?? []).toEqual([]);
 });
 
-it('keeps icon pixels in the catalog, and adopts icons stored before it did', async () => {
+it('keeps icon pixels in the catalog, with nothing for icons in R2', async () => {
   sites = new Map();
   for (let n = 0; n < 30; n++) sites.set(`px${n}.test`, { rank: 1000, fill: colour(500 + n) });
   const catalog = testEnv.CATALOG.getByName('catalog');
@@ -580,40 +580,6 @@ it('keeps icon pixels in the catalog, and adopts icons stored before it did', as
   expect(iconCalls(writes)).toBe(0);
   expect(iconCalls(reads)).toBe(0);
   expect(await testEnv.BUCKET.head(`icons/${icon}`)).toBeNull();
-
-  // As after the deploy: older icons exist only in R2. They are read there once and adopted.
-  const all = await Promise.all([...sites.keys()].map(iconOf));
-  const pixels = await catalog.getIcons(all);
-  await Promise.all(all.map((name, n) => testEnv.BUCKET.put(`icons/${name}`, pixels[n]!)));
-  await runInDurableObject(catalog, (_instance, state) => {
-    state.storage.sql.exec('DELETE FROM icons');
-  });
-  reads.mockClear();
-  expect((await png(await iconOf('px4.test'))).status).toBe(200); // one icon, adopted on view
-  expect(iconCalls(reads)).toBe(1);
-  await crawl(queued, true);
-  expect(iconCalls(reads)).toBeGreaterThanOrEqual(29);
-  expect((await catalog.getIcons(all)).every((i) => i?.byteLength === 4096)).toBe(true);
-  reads.mockClear();
-  await crawl(queued, true);
-  expect(iconCalls(reads)).toBe(0);
-
-  // The one-time move: copy what the catalog lacks, then delete the icon files only.
-  await runInDurableObject(catalog, (_instance, state) => {
-    state.storage.sql.exec('DELETE FROM icons');
-  });
-  // (Icons of sites from other tests are missing too, and have no file to copy.)
-  const lacking = async () => new Set(await catalog.missingIcons('', 5000));
-  expect([...(await lacking())]).toEqual(expect.arrayContaining(all));
-  queued.push({ type: 'icons', step: 'copy' });
-  await drain(queued);
-  const left = await lacking();
-  expect(all.filter((name) => left.has(name))).toEqual([]);
-  queued.push({ type: 'icons', step: 'purge' });
-  await drain(queued);
-  expect((await testEnv.BUCKET.list({ prefix: 'icons/' })).objects).toEqual([]);
-  expect((await testEnv.BUCKET.list({ prefix: 'tiles/' })).objects.length).toBeGreaterThan(0);
-  expect((await png(await iconOf('px5.test'))).status).toBe(200);
 });
 
 it('counts one failure a day, skips a site after three, and tries it again when asked', async () => {

@@ -2,7 +2,7 @@ import { CELL_SIZE, LOST_QUEUE, LOST_SPLIT, OG_HEIGHT, OG_WIDTH } from './consta
 import { crawlBatch } from './crawl';
 import { ingest } from './ingest';
 import { handleRequest, publishPage } from './site';
-import { loadIcons, renderOgImage, renderTile } from './tiles';
+import { renderOgImage, renderTile } from './tiles';
 import { Timing } from './timing';
 import type { Env, WorkMessage } from './types';
 
@@ -34,33 +34,7 @@ async function handleMessage(env: Env, message: WorkMessage, timing: Timing): Pr
     case 'gc':
       await env.BUCKET.delete(message.keys);
       break;
-    case 'icons':
-      await moveIcons(env, message.step, message.after ?? '');
-      break;
   }
-}
-
-/**
- * Moves the icons kept in R2 before the catalog held pixels. `copy` walks the icons the
- * catalog refers to but has no pixels for, reading each from R2; `purge` deletes every
- * icon file. Each step does one portion and queues the next.
- */
-async function moveIcons(env: Env, step: 'copy' | 'purge', after: string): Promise<void> {
-  if (step === 'copy') {
-    const missing = await env.CATALOG.getByName('catalog').missingIcons(after, 200);
-    const found = (await loadIcons(env, missing)).filter(Boolean).length;
-    const done = missing.length < 200;
-    console.log(
-      JSON.stringify({ event: 'icons_copied', wanted: missing.length, found, after, done }),
-    );
-    if (!done) await env.QUEUE.send({ type: 'icons', step, after: missing[missing.length - 1] });
-    return;
-  }
-  const { objects } = await env.BUCKET.list({ prefix: 'icons/', limit: 1000 });
-  if (objects.length > 0) await env.BUCKET.delete(objects.map((object) => object.key));
-  const done = objects.length < 1000;
-  console.log(JSON.stringify({ event: 'icons_purged', deleted: objects.length, done }));
-  if (!done) await env.QUEUE.send({ type: 'icons', step });
 }
 
 /**

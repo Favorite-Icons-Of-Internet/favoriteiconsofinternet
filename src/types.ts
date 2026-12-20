@@ -73,7 +73,7 @@ export interface CrawlResult extends Target {
   status: CrawlStatus;
   http_status?: number;
   error?: string;
-  /** Key of the normalised 32×32 icon in R2 (`icons/<icon>`). */
+  /** Key of the normalised 32×32 icon, whose pixels the catalog keeps. */
   icon?: string;
   /** The icon's normalised pixels, sent when this site has not shown this icon before. */
   rgba?: Uint8Array;
@@ -104,10 +104,7 @@ export type WorkMessage =
   | { type: 'tile'; run: number; idx: number; sig: string; entries: (TileEntry | null)[] }
   | { type: 'og'; run: number }
   | { type: 'page' }
-  | { type: 'gc'; keys: string[] }
-  // One-time move of icons out of R2: `copy` hands the catalog the pixels of every icon it
-  // still lacks, `purge` then deletes the files.
-  | { type: 'icons'; step: 'copy' | 'purge'; after?: string };
+  | { type: 'gc'; keys: string[] };
 
 export type RunState = 'ingesting' | 'crawling' | 'building' | 'published' | 'failed';
 
