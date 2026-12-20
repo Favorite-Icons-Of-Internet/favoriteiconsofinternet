@@ -406,9 +406,16 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
   const firstTile = now[0].map((host) => host.replace(/^www\./, ''));
   expect(firstTile).not.toEqual([...firstTile].sort());
   // Asking again moves the sites again: the order is drawn afresh each time.
+  // A site that loses its icon in that same crawl gives its place up like the rest.
+  sites.get('top8.test')!.rated = true;
   const redone = await crawl(queued, true);
   const redonePlaces = await placed(redone);
-  expect(redonePlaces.flat().sort()).toEqual(now.flat().sort());
+  expect(redonePlaces.flat().sort()).toEqual(
+    now
+      .flat()
+      .filter((h) => h !== 'top8.test')
+      .sort(),
+  );
   expect(redonePlaces).not.toEqual(now);
 
   // ---- A site already on the map starts labelling itself adult ----
