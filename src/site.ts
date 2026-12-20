@@ -17,7 +17,7 @@ const MAP_PATH = '/';
  * Part of the script and stylesheet addresses. Raise it when a page's HTML only works
  * with the new script or styles, so a browser never pairs it with older copies it holds.
  */
-const ASSETS_VERSION = 7;
+const ASSETS_VERSION = 8;
 
 const HTML = { 'content-type': 'text/html; charset=utf-8' };
 /**

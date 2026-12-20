@@ -51,6 +51,13 @@ icon-map img[data-tile] {
   border: 0;
 }
 
+/* A hand over everything that can be clicked. */
+icon-map area,
+icon-map.on-icon img[data-tile],
+.icon-popover a {
+  cursor: pointer;
+}
+
 site-search {
   position: fixed;
   top: 8px;
