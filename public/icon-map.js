@@ -16,6 +16,11 @@
 
 const day = (seconds) => new Date(seconds * 1000).toISOString().slice(0, 10);
 
+/** How long a mouse must stay on an icon before the popover opens for it. */
+const SWITCH_MS = 150;
+/** How long an open popover outlasts the pointer leaving its icon, to let it be reached. */
+const LEAVE_MS = 250;
+
 class IconMap extends HTMLElement {
   #grid;
   #icon;
@@ -29,6 +34,9 @@ class IconMap extends HTMLElement {
   #anchor; // sits over the icon the popover describes
   #shown = null; // the <area> the popover describes
   #dismissed = null; // an <area> the reader just closed the popover on
+  #closedAt = null; // where the pointer was when the close button was pressed
+  #mouse = false; // whether the pointer last seen over the map was a mouse
+  #intent = 0; // timer for the popover's next move or closing
   #showing = 0; // counts openings, so a slow answer for an earlier one is dropped
   #details = new Map(); // details file name → promise of its contents
   #manifest = null;
@@ -67,8 +75,24 @@ class IconMap extends HTMLElement {
     addEventListener('resize', () => this.#arrange());
 
     this.addEventListener('focusin', (event) => this.#onEnter(event.target, true));
-    this.addEventListener('mouseover', (event) => this.#onEnter(event.target, false));
+    this.addEventListener('pointerover', (event) => {
+      this.#mouse = event.pointerType === 'mouse';
+    });
+    this.addEventListener('mouseover', (event) => {
+      // Closing the popover uncovers an icon under the pointer, which some browsers report
+      // as the pointer entering it. Nothing opens until the pointer has really moved.
+      if (this.#closedAt?.x === event.clientX && this.#closedAt.y === event.clientY) return;
+      this.#closedAt = null;
+      this.#onEnter(event.target, false);
+    });
     this.addEventListener('mouseout', (event) => this.#onLeave(event));
+    // The pointer may rest on the popover, to use the links in it.
+    this.#popover.addEventListener('mouseover', () => clearTimeout(this.#intent));
+    this.#popover.addEventListener('mouseout', (event) => {
+      if (this.#popover.contains(event.relatedTarget) || this.#locked()) return;
+      if (event.relatedTarget instanceof HTMLAreaElement) return; // its own mouseover decides
+      this.#later(() => this.#popover.hidePopover(), LEAVE_MS);
+    });
     this.addEventListener('keydown', (event) => {
       if (event.key === 'Escape' && this.#shown === document.activeElement)
         this.#dismissed = this.#shown;
@@ -76,6 +100,8 @@ class IconMap extends HTMLElement {
     this.#popover.addEventListener('click', (event) => {
       if (!event.target.closest('button')) return;
       event.preventDefault();
+      this.#closedAt = { x: event.clientX, y: event.clientY };
+      clearTimeout(this.#intent);
       this.#dismissed = this.#shown;
       this.#shown?.focus();
       this.#popover.hidePopover();
@@ -161,14 +187,27 @@ class IconMap extends HTMLElement {
     }
     if (!focused && this.#locked()) return;
     // Firefox reports the pointer entering the same icon again as it moves across it.
-    if (this.#shown === area && this.#popover.matches(':popover-open')) return;
+    if (this.#shown === area && this.#popover.matches(':popover-open'))
+      return clearTimeout(this.#intent);
+    // A mouse may only be crossing this icon, perhaps on its way to the open popover: the
+    // popover comes once the pointer has stayed a moment. A tap or the keyboard gets it at once.
+    if (!focused && this.#mouse) return this.#later(() => this.#show(area), SWITCH_MS);
+    clearTimeout(this.#intent);
     this.#show(area);
   }
 
   #onLeave(event) {
     if (!(event.target instanceof HTMLAreaElement)) return;
     if (this.#popover.contains(event.relatedTarget) || this.#locked()) return;
-    this.#popover.hidePopover();
+    this.#later(() => this.#popover.hidePopover(), LEAVE_MS);
+  }
+
+  /** One pending change to the popover at a time; a newer one replaces it. */
+  #later(work, ms) {
+    clearTimeout(this.#intent);
+    this.#intent = setTimeout(() => {
+      if (!this.#locked()) work();
+    }, ms);
   }
 
   #show(area) {
@@ -181,26 +220,38 @@ class IconMap extends HTMLElement {
     sprite.className = 'sprite';
     const scale = 16 / this.#icon;
     sprite.style.background = `url("${img.currentSrc || img.src}") ${-left * scale}px ${-top * scale}px / ${this.#tile * scale}px auto no-repeat`;
-    const name = document.createElement('span');
-    name.className = 'name';
+    const name = this.#link(area, 'name');
     name.textContent = name.title = area.alt;
     const close = document.createElement('button');
+    close.className = 'close';
     close.setAttribute('aria-label', 'Close');
     close.textContent = '×';
     const current = document.createElement('div');
     current.className = 'current';
-    current.append(sprite, name, close);
+    current.append(sprite, name);
 
     // A small triangle from the popover to the icon; #point() says which side it is on.
     const pointer = document.createElement('span');
     pointer.className = 'pointer';
-    this.#popover.replaceChildren(pointer, current);
+    this.#popover.replaceChildren(pointer, close, current);
     this.#shown = area;
     this.#moveAnchor(area);
     this.#anchor.hidden = false;
     this.#popover.showPopover();
     this.#point();
     this.#showDetails(area, img, ++this.#showing);
+  }
+
+  /**
+   * A link to the icon's site, for a part of the popover. The icon itself is the link a
+   * keyboard reaches, so these stay out of the tab order.
+   */
+  #link(area, className) {
+    const link = document.createElement('a');
+    link.className = className;
+    link.href = area.href;
+    link.tabIndex = -1;
+    return link;
   }
 
   /** The popover is placed by CSS anchor positioning, against this marker over the icon. */
@@ -264,8 +315,7 @@ class IconMap extends HTMLElement {
     if (ticket !== this.#showing || !site) return;
 
     if (site.title) {
-      const title = document.createElement('p');
-      title.className = 'title';
+      const title = this.#link(area, 'title');
       title.textContent = title.title = site.title;
       this.#popover.append(title);
     }
@@ -275,9 +325,13 @@ class IconMap extends HTMLElement {
       preview.className = 'preview';
       preview.alt = '';
       preview.referrerPolicy = 'no-referrer';
-      preview.addEventListener('error', () => preview.remove());
+      // The picture says nothing the name beside it does not, so it is a link for pointers only.
+      const link = this.#link(area, 'preview-link');
+      link.setAttribute('aria-hidden', 'true');
+      preview.addEventListener('error', () => link.remove());
       preview.src = site.preview;
-      this.#popover.append(preview);
+      link.append(preview);
+      this.#popover.append(link);
     }
     if (site.history.length > 0) {
       const list = document.createElement('ol');
