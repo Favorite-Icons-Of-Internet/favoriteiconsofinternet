@@ -20,38 +20,15 @@ let avifReady: Promise<unknown> | undefined;
 
 const IMMUTABLE = 'public, max-age=31536000, immutable';
 
-/** One icon's pixels from R2, where icons were kept before the catalog held them. */
-async function storedIcon(env: Env, key: string): Promise<Uint8Array | null> {
-  const object = await env.BUCKET.get(`icons/${key}`);
-  if (!object) return null;
-  const bytes = new Uint8Array(await object.arrayBuffer());
-  return bytes.byteLength === ICON_BYTES ? bytes : null;
-}
-
-/**
- * The pixels of many icons, in one call to the catalog. An icon from before the catalog
- * kept pixels is read from R2 instead, and handed to the catalog for next time.
- */
-export async function loadIcons(
+/** The pixels of many icons, in one call to the catalog. */
+function loadIcons(
   env: Env,
   keys: (string | null)[],
   timing?: Timing,
 ): Promise<(Uint8Array | null)[]> {
-  const time = <T>(name: string, work: () => Promise<T>) =>
-    timing ? timing.step(name, work) : work();
   const catalog = env.CATALOG.getByName('catalog');
-  const icons = await time('icon_batch', () => catalog.getIcons(keys));
-  const missing = keys.flatMap((key, index) => (key && !icons[index] ? [{ key, index }] : []));
-  if (missing.length === 0) return icons;
-  const found: [string, Uint8Array][] = [];
-  await mapConcurrent(missing, FETCH_CONCURRENCY, async ({ key, index }) => {
-    const bytes = await time('icon_read', () => storedIcon(env, key));
-    if (!bytes) return;
-    icons[index] = bytes;
-    found.push([key, bytes]);
-  });
-  if (found.length > 0) await time('icon_keep', () => catalog.putIcons(found));
-  return icons;
+  const load = async () => catalog.getIcons(keys);
+  return timing ? timing.step('icon_batch', load) : load();
 }
 
 /** Copies one normalised icon into a larger RGBA canvas. */
