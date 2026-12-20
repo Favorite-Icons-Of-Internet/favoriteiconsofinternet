@@ -285,6 +285,7 @@ ${
 
 const ADMIN_MESSAGES: Record<string, string> = {
   started: 'The crawl has started; follow it on the statistics page.',
+  rebuilding: 'The map is being rebuilt without a crawl; follow it on the statistics page.',
   limit: 'Choose how many sites to crawl.',
   busy: 'A crawl is already in progress; it was left running.',
   page: 'The map page is being rewritten from the published crawl.',
@@ -324,6 +325,7 @@ ${LIMITS.map((limit) => `<option value="${limit}"${limit === preferred ? ' selec
 <label class="check"><input type="checkbox" name="force" value="1"> Abandon a crawl already in progress</label>
 <label class="check"><input type="checkbox" name="relayout" value="1"> Give every site a new place on the map (all tiles are drawn again)</label>
 <label class="check"><input type="checkbox" name="retry" value="1"> Try again the sites being skipped after repeated failures</label>
+<label class="check"><input type="checkbox" name="rebuild" value="1"> Skip the crawl: only rebuild the map, from the icons already collected for the top sites chosen above</label>
 <button>Start crawl</button>
 </form>
 <h2>Storage</h2>
@@ -550,13 +552,17 @@ async function handleAdmin(request: Request, env: Env, url: URL): Promise<Respon
     const limit = Number(form.get('limit') ?? env.CRAWL_LIMIT);
     if (!Number.isInteger(limit) || limit < 1) return back('limit');
     const before = (await catalog.snapshot()).run?.id;
-    const run = await catalog.startRun(
-      limit,
-      form.get('force') !== null,
-      form.get('relayout') !== null,
-      form.get('retry') !== null,
-    );
-    return back(run.id === before ? 'busy' : 'started');
+    const run =
+      form.get('rebuild') !== null
+        ? await catalog.rebuildMap(limit, form.get('force') !== null, form.get('relayout') !== null)
+        : await catalog.startRun(
+            limit,
+            form.get('force') !== null,
+            form.get('relayout') !== null,
+            form.get('retry') !== null,
+          );
+    if (run.id === before) return back('busy');
+    return back(form.get('rebuild') !== null ? 'rebuilding' : 'started');
   }
   if (url.pathname === '/admin/cancel') {
     return back((await catalog.cancelRun()) ? 'cancelled' : 'idle');
