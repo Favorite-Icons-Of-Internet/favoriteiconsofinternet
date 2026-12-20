@@ -276,13 +276,20 @@ it('crawls, builds a stable map, and keeps icon history', async () => {
     worker.fetch(new Request(`https://example.test${path}`) as any, testEnv, {
       waitUntil() {},
     } as any);
-  const page = await get('/new');
+  const moved = await worker.fetch(
+    new Request('https://example.test/new?crawl=3', { redirect: 'manual' }) as any,
+    testEnv,
+    { waitUntil() {} } as any,
+  );
+  expect(moved.status).toBe(301);
+  expect(moved.headers.get('location')).toBe('https://example.test/?crawl=3');
+  const page = await get('/');
   expect(page.headers.get('cache-control')).toContain('stale-while-revalidate');
   const etag = page.headers.get('etag')!;
   expect(etag).toMatch(/^W\//);
   const recheck = (tag: string) =>
     worker.fetch(
-      new Request('https://example.test/new', { headers: { 'if-none-match': tag } }) as any,
+      new Request('https://example.test/', { headers: { 'if-none-match': tag } }) as any,
       testEnv,
       { waitUntil() {} } as any,
     );
@@ -590,6 +597,23 @@ it('keeps icon pixels in the catalog, and adopts icons stored before it did', as
   reads.mockClear();
   await crawl(queued, true);
   expect(iconCalls(reads)).toBe(0);
+
+  // The one-time move: copy what the catalog lacks, then delete the icon files only.
+  await runInDurableObject(catalog, (_instance, state) => {
+    state.storage.sql.exec('DELETE FROM icons');
+  });
+  // (Icons of sites from other tests are missing too, and have no file to copy.)
+  const lacking = async () => new Set(await catalog.missingIcons('', 5000));
+  expect([...(await lacking())]).toEqual(expect.arrayContaining(all));
+  queued.push({ type: 'icons', step: 'copy' });
+  await drain(queued);
+  const left = await lacking();
+  expect(all.filter((name) => left.has(name))).toEqual([]);
+  queued.push({ type: 'icons', step: 'purge' });
+  await drain(queued);
+  expect((await testEnv.BUCKET.list({ prefix: 'icons/' })).objects).toEqual([]);
+  expect((await testEnv.BUCKET.list({ prefix: 'tiles/' })).objects.length).toBeGreaterThan(0);
+  expect((await png(await iconOf('px5.test'))).status).toBe(200);
 });
 
 it('counts one failure a day, skips a site after three, and tries it again when asked', async () => {

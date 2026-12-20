@@ -612,6 +612,17 @@ export class Catalog extends DurableObject<Env> {
     }
   }
 
+  /** Icons a site uses or once used whose pixels are not here yet, in order after `after`. */
+  missingIcons(after: string, limit: number): string[] {
+    return this.#all<{ icon: string }>(
+      `SELECT icon FROM (SELECT icon FROM origins WHERE icon IS NOT NULL
+                         UNION SELECT icon FROM history)
+        WHERE icon > ? AND icon NOT IN (SELECT icon FROM icons) ORDER BY icon LIMIT ?`,
+      after,
+      limit,
+    ).map((row) => row.icon);
+  }
+
   /** The pixels of each icon asked for, in the same order; null for one not held. */
   getIcons(icons: (string | null)[]): (Uint8Array | null)[] {
     return icons.map((icon) => {

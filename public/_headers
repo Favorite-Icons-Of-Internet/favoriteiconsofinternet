@@ -2,9 +2,3 @@
 # copy for a minute, and for a day after that while it fetches a new one in the background.
 /*
   Cache-Control: public, max-age=60, stale-while-revalidate=86400
-
-/
-  Link: </tile_1.avif>; rel=preload; as=image; fetchpriority=high
-  Link: </tile_2.avif>; rel=preload; as=image; fetchpriority=high
-  Link: </tile_3.avif>; rel=preload; as=image; fetchpriority=high
-  Link: </tile_4.avif>; rel=preload; as=image; fetchpriority=high

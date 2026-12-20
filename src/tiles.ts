@@ -32,7 +32,7 @@ async function storedIcon(env: Env, key: string): Promise<Uint8Array | null> {
  * The pixels of many icons, in one call to the catalog. An icon from before the catalog
  * kept pixels is read from R2 instead, and handed to the catalog for next time.
  */
-async function loadIcons(
+export async function loadIcons(
   env: Env,
   keys: (string | null)[],
   timing?: Timing,
