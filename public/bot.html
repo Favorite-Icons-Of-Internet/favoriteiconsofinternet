@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>The crawler · Favorite Icons of Internet</title>
+<meta name="description" content="What the FavoriteIconsOfInternet crawler fetches, how often, and how to be left out.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="/favicon.ico">
+<link rel="stylesheet" href="/site.css?v=9">
+</head>
+<body>
+<main class="page prose">
+<h1>The FavoriteIconsOfInternet crawler</h1>
+<p><a href="/">Favorite Icons of Internet</a> is a map of the icons of the most visited sites on the web. This page is for site owners who have seen its crawler in their logs.</p>
+
+<h2>How to recognise it</h2>
+<p>Every request carries this user agent:</p>
+<pre><code>Mozilla/5.0 (compatible; FavoriteIconsOfInternet/2.0; +https://favoriteiconsofinternet.com/bot)</code></pre>
+<p>It runs on Cloudflare Workers, so its requests come from Cloudflare's network.</p>
+
+<h2>What it fetches</h2>
+<ul>
+<li>Your home page, once. It reads the <code>&lt;head&gt;</code> and stops at the start of <code>&lt;body&gt;</code>.</li>
+<li>The icon your page names, or <code>/favicon.ico</code> if it names none. If the first address fails it tries the next, a few at most.</li>
+</ul>
+<p>That is usually two requests to a site. It follows no other links, and gives a site ten seconds in all.</p>
+
+<h2>How often</h2>
+<p>Once a month, on the 16th. While the project is being worked on there are sometimes extra runs.</p>
+
+<h2>Which sites</h2>
+<p>The most visited sites in the public <a href="https://developer.chrome.com/docs/crux">Chrome UX Report</a> list. Sites that Cloudflare's family filter marks as adult are not fetched at all. Sites whose home page labels itself adult are not shown, and their icons are not fetched.</p>
+
+<h2>What is kept</h2>
+<ul>
+<li>A 32×32 copy of the icon, and earlier icons with the dates they were first seen.</li>
+<li>The page's title.</li>
+<li>The address of the page's social preview image; the image itself is not copied.</li>
+</ul>
+
+<h2>How to be left out</h2>
+<p>The crawler does not read <code>robots.txt</code> yet. To have a site left out, <a href="https://github.com/Favorite-Icons-Of-Internet/favoriteiconsofinternet/issues">open an issue</a> naming it. A site on the exclusion list is neither fetched nor shown.</p>
+<p>The <a href="https://github.com/Favorite-Icons-Of-Internet/favoriteiconsofinternet">source code</a> is public.</p>
+</main>
+</body>
+</html>

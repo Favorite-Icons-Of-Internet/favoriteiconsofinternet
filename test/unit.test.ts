@@ -1,4 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import botPage from '../public/bot.html?raw';
+import { USER_AGENT } from '../src/constants';
 import { crawlOrigin } from '../src/crawl';
 import { readCruxList } from '../src/crux';
 import { cleanText, discoverIcons, sniffEncoding } from '../src/discover';
@@ -351,5 +353,12 @@ describe('time limit for one site', () => {
     });
     // The first icon address used up the time; no other was tried.
     expect(asked).toHaveLength(2);
+  });
+});
+
+describe('the page about the crawler', () => {
+  it('quotes the user agent the crawler really sends, which points back at the page', () => {
+    expect(botPage).toContain(`<code>${USER_AGENT}</code>`);
+    expect(USER_AGENT).toContain('+https://favoriteiconsofinternet.com/bot)');
   });
 });
