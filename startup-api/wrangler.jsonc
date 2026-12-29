@@ -45,6 +45,30 @@
     { "tag": "v2", "new_sqlite_classes": ["AccountDO"] },
     { "tag": "v3", "new_sqlite_classes": ["SystemDO"] },
     { "tag": "v4", "new_sqlite_classes": ["CredentialDO"] }
-  ]
+  ],
+  // Worker Previews (`npx wrangler preview`, run for every branch): top-level bindings are not
+  // inherited, so the ones the Worker reads are repeated here. Each preview gets its own Durable
+  // Objects, so its own empty set of users, and all previews share one image bucket that is not
+  // production's. Previews have their own SESSION_SECRET, set once with
+  // `npx wrangler preview base-config secret put SESSION_SECRET`, and no ORIGIN_SECRET. ORIGIN is
+  // the deployed favoriteiconsofinternet Worker: without the secret it treats everyone
+  // coming from a preview as signed out, so a preview shows the public site and the login
+  // pages, and /admin stays closed.
+  "previews": {
+    // Nobody is a system admin in a preview
+    "vars": { "ADMIN_IDS": "" },
+    "services": [{ "binding": "ORIGIN", "service": "favoriteiconsofinternet" }],
+    "r2_buckets": [
+      { "binding": "IMAGE_STORAGE", "bucket_name": "favoriteiconsofinternet-com-images-preview" }
+    ],
+    "durable_objects": {
+      "bindings": [
+        { "name": "USER", "class_name": "UserDO" },
+        { "name": "ACCOUNT", "class_name": "AccountDO" },
+        { "name": "SYSTEM", "class_name": "SystemDO" },
+        { "name": "CREDENTIAL", "class_name": "CredentialDO" }
+      ]
+    }
+  }
   // Secrets: SESSION_SECRET, ORIGIN_SECRET (same value as on favoriteiconsofinternet)
 }
