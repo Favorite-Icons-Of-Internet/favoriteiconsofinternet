@@ -5,18 +5,19 @@
  */
 import { createStartupAPI } from '@startup-api/cloudflare';
 
-// A preview of this Worker is <name>-favoriteiconsofinternet-com.<subdomain>.workers.dev, and the
-// app's preview of the same branch has the same name.
-const PREVIEW_HOST = /^([a-z0-9-]+)-favoriteiconsofinternet-com\.([a-z0-9-]+\.workers\.dev)$/;
+// A preview of this Worker is https://<name>.favoriteiconsofinternet.com, and the app's preview
+// of the same branch has the same name.
+const PREVIEW_HOST = /^([a-z0-9-]+)\.favoriteiconsofinternet\.com$/;
 
 const api = createStartupAPI({
   // In production the app is the ORIGIN service binding, and the request keeps its address.
   // A preview has no binding (one could only reach the deployed app): it fetches the app's
   // preview of the same branch. Only that exact address is built, from the preview's own name.
   origin: ({ url, env }) => {
-    if ((env as { PREVIEW?: string }).PREVIEW !== 'true') return url.origin;
+    const appPreviews = (env as { APP_PREVIEWS?: string }).APP_PREVIEWS;
+    if (!appPreviews) return url.origin;
     const match = PREVIEW_HOST.exec(url.hostname);
-    return match ? `https://${match[1]}-favoriteiconsofinternet.${match[2]}` : null;
+    return match ? `https://${match[1]}${appPreviews}` : null;
   },
 
   // Bluesky / AT Protocol login only: it needs no client id or secret

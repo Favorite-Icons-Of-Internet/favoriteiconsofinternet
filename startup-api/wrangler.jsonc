@@ -10,9 +10,12 @@
   "compatibility_flags": ["global_fetch_strictly_public"],
   // The site's one name (www redirects to it). Removing this puts nothing in its place:
   // give the name back to the app Worker first.
-  "routes": [{ "pattern": "favoriteiconsofinternet.com", "custom_domain": true }],
-  // Gives each preview (below) its address
-  "preview_urls": true,
+  // previews_enabled gives each preview (below) the address
+  // https://<preview name>.favoriteiconsofinternet.com; Cloudflare adds the wildcard DNS record
+  // and certificate for it.
+  "routes": [
+    { "pattern": "favoriteiconsofinternet.com", "custom_domain": true, "previews_enabled": true }
+  ],
   "assets": {
     // Framework assets are synced here from the package on install (see scripts/sync-assets.mjs).
     "directory": "./public",
@@ -57,8 +60,9 @@
   // (the same value as on the app's previews, and not production's).
   "previews": {
     "vars": {
-      // Tells src/index.ts to send requests to the app's preview
-      "PREVIEW": "true",
+      // Where the app's previews are: <preview name> + this. Tells src/index.ts to send
+      // requests there.
+      "APP_PREVIEWS": "-favoriteiconsofinternet.sergeychernyshev.workers.dev",
       // Each preview has its own users. To be an admin in one, log in there and set its
       // ADMIN_IDS to your id (shown at /users/api/me).
       "ADMIN_IDS": ""
