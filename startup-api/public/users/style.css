@@ -238,6 +238,31 @@ section {
   color: var(--text);
 }
 
+.form-group input[aria-invalid='true'] {
+  border-color: var(--danger);
+  outline-color: var(--danger);
+}
+
+/* The red admin badge, as on the admin pages (`.label-admin` there). */
+.admin-badge {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: bold;
+  white-space: nowrap;
+  vertical-align: middle;
+  background: #d93025;
+  color: #fff;
+}
+
+.field-error {
+  margin: 0.35rem 0 0 0;
+  color: var(--danger);
+  font-size: 0.85rem;
+}
+
 .form-group input:disabled {
   background: var(--surface-muted);
   color: var(--text-muted);
@@ -429,7 +454,14 @@ button:disabled {
   color: #9146ff;
 }
 
+.link-account-form {
+  display: contents;
+}
+
 .link-account-btn {
+  font: inherit;
+  cursor: pointer;
+  background: var(--surface);
   display: flex;
   align-items: center;
   gap: 0.5rem;
@@ -580,4 +612,48 @@ button:disabled {
 .copy-btn svg {
   width: 14px;
   height: 14px;
+}
+
+/* A member's name is cut short with an ellipsis when it doesn't fit; the admin badge after it never is. */
+.member-name {
+  display: flex;
+  align-items: center;
+}
+
+.member-name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.member-name .admin-badge {
+  flex-shrink: 0;
+}
+
+/* Narrow screens: the role select goes under the name, and a long name wraps instead of being cut. */
+@media (max-width: 480px) {
+  .member-info {
+    flex: 1;
+  }
+
+  .member-details {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0.35rem;
+  }
+
+  .member-name {
+    max-width: 100%;
+    flex-wrap: wrap;
+    row-gap: 0.2rem;
+    white-space: normal;
+  }
+
+  .member-name-text {
+    overflow-wrap: anywhere;
+  }
+
+  .member-role {
+    width: auto;
+  }
 }

@@ -1,0 +1,366 @@
+/* Color tokens, flipped by the user's OS color-scheme preference (with a
+   [data-theme] escape hatch) — same approach as the shared user pages
+   (/users/style.css) and the landing page. */
+:root {
+  --bg: #f9f9f9;
+  --surface: #fff;
+  --surface-muted: #eee;
+  --hover-bg: #f0f0f0;
+  --text: #333;
+  --border: #ddd;
+  --border-light: #eee;
+  --accent: #ffcc00;
+  --accent-hover: #e6b800;
+  --on-accent: #202124;
+  --secondary-btn-bg: #eee;
+  --secondary-btn-hover-bg: #e0e0e0;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme='light']) {
+    --bg: #1a1a1a;
+    --surface: #2d2d2d;
+    --surface-muted: #333;
+    --hover-bg: #3c4043;
+    --text: #e0e0e0;
+    --border: #5f6368;
+    --border-light: #444;
+    --accent: #ffcc00;
+    --accent-hover: #e6b800;
+    --on-accent: #202124;
+    --secondary-btn-bg: #3c4043;
+    --secondary-btn-hover-bg: #4a4f54;
+  }
+}
+
+[data-theme='dark'] {
+  --bg: #1a1a1a;
+  --surface: #2d2d2d;
+  --surface-muted: #333;
+  --hover-bg: #3c4043;
+  --text: #e0e0e0;
+  --border: #5f6368;
+  --border-light: #444;
+  --accent: #ffcc00;
+  --accent-hover: #e6b800;
+  --on-accent: #202124;
+  --secondary-btn-bg: #3c4043;
+  --secondary-btn-hover-bg: #4a4f54;
+}
+
+body {
+  font-family:
+    system-ui,
+    -apple-system,
+    sans-serif;
+  padding: 2rem;
+  max-width: 1200px;
+  margin: 0 auto;
+  background: var(--bg);
+  color: var(--text);
+}
+h1,
+h2 {
+  color: var(--text);
+}
+section {
+  background: var(--surface);
+  padding: 1.5rem;
+  border-radius: 8px;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
+  margin-bottom: 2rem;
+}
+.search-bar {
+  display: flex;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+input[type='text'] {
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  flex-grow: 1;
+  background: var(--surface);
+  color: var(--text);
+}
+button {
+  padding: 0.5rem 1rem;
+  background: var(--accent);
+  color: var(--on-accent);
+  border: none;
+  border-radius: 4px;
+  cursor: pointer;
+}
+button:hover {
+  background: var(--accent-hover);
+}
+table {
+  width: 100%;
+  border-collapse: collapse;
+}
+th,
+td {
+  text-align: left;
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--border-light);
+}
+th {
+  background: var(--hover-bg);
+}
+.actions {
+  display: flex;
+  gap: 0.5rem;
+}
+.secondary-btn {
+  background: var(--secondary-btn-bg);
+  color: var(--text);
+}
+.secondary-btn:hover {
+  background: var(--secondary-btn-hover-bg);
+}
+#toast {
+  position: fixed;
+  bottom: 1rem;
+  right: 1rem;
+  padding: 1rem;
+  background: #333;
+  color: white;
+  border-radius: 4px;
+  opacity: 0;
+  transition: opacity 0.3s;
+}
+dialog {
+  padding: 2rem;
+  border: none;
+  border-radius: 8px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.15);
+  width: 400px;
+  background: var(--surface);
+  color: var(--text);
+}
+dialog::backdrop {
+  background: rgba(0, 0, 0, 0.5);
+}
+dialog h3 {
+  margin-top: 0;
+}
+.form-group {
+  margin-bottom: 1rem;
+}
+.form-group label {
+  display: block;
+  margin-bottom: 0.5rem;
+  font-weight: 500;
+}
+.form-group input,
+.form-group select {
+  width: 100%;
+  padding: 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  box-sizing: border-box;
+  background: var(--surface);
+  color: var(--text);
+}
+.modal-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  margin-top: 1.5rem;
+}
+/* Feature flags (same treatment as the PHP StartupAPI admin) */
+.label {
+  display: inline-block;
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  font-weight: bold;
+  white-space: nowrap;
+  background: #999;
+  color: #fff;
+}
+.label-down {
+  background: #d93025;
+}
+.label-all-users {
+  background: #1a73e8;
+}
+.label-on {
+  background: #1e8e3e;
+}
+tr.feature-disabled td {
+  color: silver;
+}
+.rollout {
+  display: grid;
+  grid-template-columns: 100px auto;
+  gap: 0.25rem 0.5rem;
+  align-items: center;
+  font-size: 0.85rem;
+}
+.rollout progress {
+  width: 100%;
+  height: 0.6rem;
+  accent-color: #1a73e8;
+}
+.feature-item {
+  margin-bottom: 0.5rem;
+}
+.feature-item label {
+  display: flex;
+  gap: 0.5rem;
+  align-items: baseline;
+}
+.feature-item.shut-down {
+  color: #d93025;
+  text-decoration: line-through;
+}
+.feature-item.disabled {
+  color: grey;
+  text-decoration: line-through;
+}
+.muted {
+  opacity: 0.7;
+  font-size: 0.85rem;
+}
+.feature-description {
+  display: block;
+  opacity: 0.7;
+  font-size: 0.85rem;
+}
+a {
+  color: #1a73e8;
+}
+/* Status badges on the user and account pages (as in the PHP StartupAPI admin) */
+.label-admin {
+  background: #d93025;
+}
+.label-plan {
+  background: #1a73e8;
+  text-decoration: none;
+}
+.label-current {
+  background: #1e8e3e;
+}
+.danger-btn {
+  background: #d93025;
+  color: #fff;
+}
+.danger-btn:hover {
+  background: #b3261e;
+}
+.back-link {
+  display: inline-block;
+  margin-bottom: 1rem;
+}
+.entity-header {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  align-items: center;
+  gap: 1rem;
+}
+.entity-header h2 {
+  margin: 0;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.5rem;
+}
+.entity-id {
+  font-size: 0.85rem;
+  font-weight: normal;
+  opacity: 0.7;
+}
+.entity-actions {
+  display: flex;
+  gap: 0.5rem;
+}
+.avatar {
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  vertical-align: middle;
+}
+.entity-header .avatar {
+  width: 40px;
+  height: 40px;
+}
+.name-cell {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.inline-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: flex-end;
+}
+.inline-form .form-group {
+  margin-bottom: 0;
+  min-width: 12rem;
+  flex: 1;
+}
+.credentials li {
+  margin-bottom: 0.25rem;
+}
+
+/* Layout that used to be inline style attributes */
+.admin-power-strip {
+  position: absolute;
+  top: 0;
+  right: 0;
+  z-index: 9999;
+  border-radius: 0 0 0 0.3rem;
+}
+.admin-power-strip-icon {
+  width: 1rem;
+  height: 1rem;
+}
+.home-link {
+  color: inherit;
+  text-decoration: none;
+}
+.section-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 1rem;
+}
+.row-actions {
+  display: flex;
+  justify-content: flex-end;
+  gap: 0.5rem;
+}
+.inline-form .form-group.narrow {
+  min-width: 8rem;
+  flex: 0;
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+#toast.shown {
+  opacity: 1;
+}
+
+.pager {
+  display: flex;
+  gap: 1rem;
+  align-items: center;
+  margin-top: 0.75rem;
+}
+
+.user-picker input[type='search'] {
+  margin-bottom: 0.4rem;
+}
+
+.picker-status {
+  margin: 0.3rem 0 0;
+  font-size: 0.85em;
+}
+
+.picker-status:empty {
+  display: none;
+}

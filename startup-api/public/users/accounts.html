@@ -4,9 +4,10 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Account Settings</title>
-    <link rel="stylesheet" href="/users/style.css" />
+    <link rel="stylesheet" href="{{ssr:users_path}}style.css" />
   </head>
   <body
+    data-users-path="{{ssr:users_path}}"
     data-ssr-account="{{ssr:account_json}}"
     data-ssr-profile="{{ssr:profile_json}}"
     data-ssr-members="{{ssr:account_members_json}}"
@@ -15,7 +16,7 @@
     <power-strip providers="{{ssr:providers}}" style="position: absolute; top: 0; right: 0; z-index: 9999; border-radius: 0 0 0 0.3rem">
       <svg viewBox="0 0 24 24" style="width: 1rem; height: 1rem"><path d="M7 2v11h3v9l7-12h-4l4-8z" fill="#ffcc00" /></svg>
     </power-strip>
-    <script type="module" src="/users/power-strip.js" async></script>
+    <script type="module" src="{{ssr:users_path}}power-strip.js" async></script>
 
     <div class="header-area">
       <a href="/" class="back-link">← Back to Home</a>
@@ -36,10 +37,10 @@
       <nav class="sidebar">
         <ul class="nav-list">
           <li class="nav-item">
-            <a href="/users/profile.html" class="nav-link">Profile</a>
+            <a href="{{ssr:users_path}}profile" class="nav-link">Profile</a>
           </li>
           <li class="nav-item" id="nav-account-item">
-            <a href="/users/accounts.html" class="nav-link active">Account Settings</a>
+            <a href="{{ssr:users_path}}accounts" class="nav-link active">Account Settings</a>
           </li>
         </ul>
       </nav>
@@ -66,7 +67,12 @@
                   />
                 </svg>
               </div>
-              <input type="file" id="avatar-input" accept="image/*" style="display: none" />
+              <input
+                type="file"
+                id="avatar-input"
+                accept="image/jpeg,image/png,image/gif,image/webp,image/avif,image/heic,image/heif,image/tiff"
+                style="display: none"
+              />
               <button
                 type="button"
                 id="change-avatar-btn"
@@ -103,7 +109,14 @@
           <form id="account-info-form">
             <div class="form-group">
               <label for="account-name">Account Name</label>
-              <input type="text" id="account-name" name="name" maxlength="50" value="{{ssr:account_name}}" required />
+              <input
+                type="text"
+                id="account-name"
+                name="name"
+                maxlength="{{ssr:account_name_max_length}}"
+                value="{{ssr:account_name}}"
+                required
+              />
             </div>
             <div class="form-group">
               <label>Plan</label>
@@ -117,15 +130,105 @@
           <h2>Team Members</h2>
           <div id="members-list">{{ssr:account_members_list_html}}</div>
         </section>
+
+        {{ssr:account_member_notice_html}}
+
+        <section id="invitations-section" hidden>
+          <h2>Invite People</h2>
+          <p style="margin: 0 0 1rem 0; color: var(--text-faint)">
+            Create a single-use link and send it to the person you want to add. They join after they open it and confirm. Links expire after
+            7 days. Add a name or email to keep track of who each link is for: they are only your own note, and no email is sent.
+          </p>
+          <div class="form-group">
+            <label for="invite-name">Name (optional)</label>
+            <input type="text" id="invite-name" maxlength="{{ssr:profile_name_max_length}}" autocomplete="off" />
+          </div>
+          <div class="form-group">
+            <label for="invite-email">Email (optional)</label>
+            <input type="email" id="invite-email" maxlength="254" autocomplete="off" aria-describedby="invite-email-error" />
+            <p id="invite-email-error" class="field-error" role="alert" hidden></p>
+          </div>
+          <div class="form-group">
+            <label for="invite-role">Role</label>
+            <select id="invite-role" class="role-select">
+              <option value="0">Member</option>
+              <option value="1">Admin</option>
+            </select>
+            <p
+              id="invite-admin-warning"
+              role="note"
+              hidden
+              style="
+                margin: 0.5rem 0 0 0;
+                padding: 0.6rem 0.75rem;
+                border-radius: 6px;
+                background: var(--accent-soft-bg);
+                color: var(--text);
+                font-size: 0.9rem;
+              "
+            >
+              An admin has the same control over this account as you. They can change anyone's role, including yours, and remove anyone from
+              the account, including you. Invite as an admin only someone you trust with the whole account.
+            </p>
+          </div>
+          <button type="button" id="create-invite-btn" aria-describedby="invite-limit">Create invite link</button>
+          <p id="invite-limit" style="margin: 0.5rem 0 0 0; color: var(--text-faint)" hidden></p>
+          <div id="new-invite" class="form-group" style="margin-top: 1rem" hidden>
+            <label for="new-invite-url" id="new-invite-label">Invite link (shown once)</label>
+            <input type="text" id="new-invite-url" readonly />
+            <button type="button" id="copy-invite-btn" style="margin-top: 0.5rem">Copy link</button>
+          </div>
+          <h3>Invitations</h3>
+          <ul id="invites-list" style="list-style: none; padding: 0; margin: 0"></ul>
+        </section>
       </div>
     </div>
 
     <div id="toast"></div>
 
     <script>
-      const API_BASE = '/users/api';
+      // HTML-escape a value for element text and quoted attribute values. Not for URLs, inline JavaScript
+      // or CSS. Keep identical to test/helpers/escapeHtml.canonical.js (test/escape_html.spec.ts checks).
+      function escapeHtml(value) {
+        return String(value ?? '').replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
+      }
+
+      // The auto-escaping template tag: safeHtml`<b title="${x}">${y}</b>` escapes x and y, unless a value is
+      // itself the result of safeHtml`` or rawHtml() (then it is inserted as is). Arrays are rendered item by
+      // item; null, undefined and false render as nothing. rawHtml() is only for constant markup.
+      // Keep identical to test/helpers/escapeHtml.canonical.js (test/escape_html.spec.ts checks).
+      class SafeMarkup {
+        constructor(markup) {
+          this.markup = String(markup);
+        }
+        toString() {
+          return this.markup;
+        }
+      }
+
+      function rawHtml(markup) {
+        return new SafeMarkup(markup);
+      }
+
+      function safeHtml(strings, ...values) {
+        const render = (value) => {
+          if (value instanceof SafeMarkup) return value.markup;
+          if (Array.isArray(value)) return value.map(render).join('');
+          if (value === null || value === undefined || value === false) return '';
+          return escapeHtml(value);
+        };
+        return new SafeMarkup(strings.reduce((out, part, i) => out + render(values[i - 1]) + part));
+      }
+
+      // Where this page lives: USERS_PATH, set by the server (/users/ when it is not).
+      const USERS_PATH = document.body.dataset.usersPath?.startsWith('/') ? document.body.dataset.usersPath : '/users/';
+      const API_BASE = USERS_PATH + 'api';
       let currentAccountId = null;
       let currentUserRole = 0;
+      /** user id → name of the account's members, for the invitation list. */
+      let memberNames = new Map();
+      /** Id of the invitation whose link is on show in the "shown once" box, if any. */
+      let shownInviteId = null;
       let currentUserId = null;
       let initialAccountInfo = {};
       let isInitialLoad = true;
@@ -172,6 +275,7 @@
           if (data.valid && data.account) {
             currentAccountId = data.account.id;
             currentUserRole = data.account.role;
+            document.body.dataset.isAdmin = String(!!data.is_admin);
             currentUserId = data.profile.id;
 
             document.getElementById('account-name-heading').textContent = data.account.name || 'Account';
@@ -192,16 +296,10 @@
 
             // Check if user is admin of the account or system admin
             if (currentUserRole !== 1 && !data.is_admin) {
+              // The server rendered a notice naming the admins in place of the member list, and sent
+              // nothing else about the other members.
               document.getElementById('members-section').style.display = 'none';
               document.getElementById('account-info-section').style.display = 'none';
-
-              const section = document.createElement('section');
-              const msg = document.createElement('p');
-              msg.textContent = "You do not have permission to manage this account's information.";
-              msg.style.color = '#666';
-              msg.style.margin = '0';
-              section.appendChild(msg);
-              document.querySelector('.content-area').appendChild(section);
             } else {
               loadMembers(members);
             }
@@ -343,6 +441,7 @@
 
             const planSlug = data.billing?.state?.plan_slug || data.plan;
             const plan = availablePlans.find((p) => p.slug === planSlug);
+            setupInvitations(plan);
             const planName = plan ? plan.name : planSlug || 'Free';
 
             document.getElementById('account-plan-display').value = planName;
@@ -403,47 +502,245 @@
             members = await res.json();
           }
 
+          // The invitation list names whoever accepted each link.
+          memberNames = new Map(members.map((m) => [m.user_id, m.name]));
+          if (!document.getElementById('invitations-section').hidden) loadInvitations();
+
           if (members.length === 0) {
-            list.innerHTML = '<p>No members found.</p>';
+            list.innerHTML = safeHtml`<p>No members found.</p>`;
             return;
           }
 
-          list.innerHTML = members
-            .map((m) => {
-              const isAdmin = m.role === 1;
-              const isSelf = m.user_id === currentUserId;
-              const avatarContent = m.picture
-                ? `<img src="${m.picture}" class="member-avatar" alt="${m.name}" />`
-                : `<div class="member-avatar">
+          list.innerHTML = safeHtml`${members.map((m) => {
+            const isAdmin = m.role === 1;
+            const isSelf = m.user_id === currentUserId;
+            const name = m.name;
+            const userId = m.user_id;
+            const avatarContent = m.picture
+              ? safeHtml`<img src="${m.picture}" class="member-avatar" alt="${name}" />`
+              : safeHtml`<div class="member-avatar">
                     <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                         <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"></path>
                         <circle cx="12" cy="7" r="4"></circle>
                     </svg>
                    </div>`;
 
-              return `
+            return safeHtml`
               <div class="member-item">
                 <div class="member-info">
                   ${avatarContent}
                   <div class="member-details">
-                    <div class="member-name" title="${m.name}${isSelf ? ' (You)' : ''}">${m.name} ${isSelf ? '(You)' : ''}</div>
-                    <div class="member-role">
-                      <select onchange="updateRole('${m.user_id}', this.value)" ${isSelf ? 'disabled title="You cannot change your own role"' : ''} class="role-select">
+                    <div class="member-name" title="${name}${isSelf ? ' (You)' : ''}"><span class="member-name-text">${name} ${isSelf ? '(You)' : ''}</span>${isAdmin ? safeHtml`<span class="admin-badge">admin</span>` : ''}</div>
+                    ${
+                      // Your own role can't be changed, and for an admin the badge already says it: no control.
+                      isSelf && isAdmin
+                        ? ''
+                        : safeHtml`<div class="member-role">
+                      <select data-user-id="${userId}" onchange="updateRole(this.dataset.userId, this.value)" ${isSelf ? safeHtml`disabled title="You cannot change your own role"` : ''} class="role-select">
                         <option value="0" ${m.role === 0 ? 'selected' : ''}>Member</option>
                         <option value="1" ${m.role === 1 ? 'selected' : ''}>Admin</option>
                       </select>
-                    </div>
+                    </div>`
+                    }
                   </div>
                 </div>
-                <button class="remove-btn" onclick="removeMember('${m.user_id}')" ${isSelf ? 'disabled title="You cannot remove yourself"' : ''}>
+                <button class="remove-btn" data-user-id="${userId}" onclick="removeMember(this.dataset.userId)" ${isSelf ? safeHtml`disabled title="You cannot remove yourself"` : ''}>
                   Remove
                 </button>
               </div>
             `;
-            })
-            .join('');
+          })}`;
         } catch (e) {
-          list.innerHTML = `<p style="color: red;">${e.message}</p>`;
+          list.innerHTML = safeHtml`<p style="color: red;">${e.message}</p>`;
+        }
+      }
+
+      /** Invitations: shown to account admins when the plan allows more than one member. */
+      function setupInvitations(plan) {
+        const section = document.getElementById('invitations-section');
+        const canManage = currentUserRole === 1 || document.body.dataset.isAdmin === 'true';
+        section.hidden = !(canManage && plan && plan.max_members > 1);
+        if (section.hidden) return;
+
+        // Inviting an admin hands over full control of the account: say so before the link is made.
+        const roleSelect = document.getElementById('invite-role');
+        const adminWarning = document.getElementById('invite-admin-warning');
+        const showAdminWarning = () => {
+          adminWarning.hidden = roleSelect.value !== '1';
+        };
+        roleSelect.onchange = showAdminWarning;
+        showAdminWarning();
+
+        // A bad email shows its error under the field: when you leave it and when you create the link.
+        // Once the error is showing it clears as soon as the value is fixed.
+        const nameInput = document.getElementById('invite-name');
+        const emailInput = document.getElementById('invite-email');
+        const emailError = document.getElementById('invite-email-error');
+        // `type="email"` gives the browser's own check; the server's is a little stricter (it wants a
+        // domain with a dot, so `a@b` passes here and not there), and its refusal is shown the same way.
+        const validateEmail = (refusedByServer = false) => {
+          const valid = refusedByServer !== true && (!emailInput.value.trim() || emailInput.checkValidity());
+          emailError.textContent = valid ? '' : 'Enter a valid email address, or leave this empty.';
+          emailError.hidden = valid;
+          if (valid) emailInput.removeAttribute('aria-invalid');
+          else emailInput.setAttribute('aria-invalid', 'true');
+          return valid;
+        };
+        emailInput.onblur = () => validateEmail();
+        emailInput.oninput = () => {
+          if (emailInput.hasAttribute('aria-invalid')) validateEmail();
+        };
+
+        document.getElementById('create-invite-btn').onclick = async () => {
+          if (!validateEmail()) {
+            emailInput.focus();
+            return;
+          }
+          const name = nameInput.value.trim();
+          try {
+            const res = await fetch(`${API_BASE}/me/accounts/${currentAccountId}/invitations`, {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ name, email: emailInput.value.trim(), role: parseInt(roleSelect.value) }),
+            });
+            if (!res.ok) {
+              const message = (await res.text()) || 'Failed to create invitation';
+              if (res.status === 400 && message.includes('Email')) {
+                validateEmail(true);
+                emailInput.focus();
+                return;
+              }
+              throw new Error(message);
+            }
+            const invite = await res.json();
+            document.getElementById('new-invite-label').textContent = invite.name
+              ? `Invite link for ${invite.name} (shown once)`
+              : 'Invite link (shown once)';
+            document.getElementById('new-invite-url').value = invite.url;
+            document.getElementById('new-invite').hidden = false;
+            shownInviteId = invite.id;
+            nameInput.value = '';
+            emailInput.value = '';
+            loadInvitations();
+          } catch (e) {
+            showToast(e.message);
+          }
+        };
+        document.getElementById('copy-invite-btn').onclick = () => {
+          navigator.clipboard.writeText(document.getElementById('new-invite-url').value).then(() => showToast('Invite link copied'));
+        };
+        loadInvitations();
+      }
+
+      /** What became of an invitation, for the list: who it was for is on the line above. */
+      function invitationStatusText(invite) {
+        // Admin invitations carry the red badge next to the name instead.
+        const role = invite.role === 1 ? '' : 'Member · ';
+        const day = (time) => new Date(time).toLocaleDateString();
+        if (invite.status === 'accepted') {
+          const member = memberNames.get(invite.accepted_by);
+          // The link may have been opened by someone going by another name: show who actually joined.
+          const joinedAs = member && member !== invite.name ? ` as ${member}` : '';
+          return `${role}✓ Accepted ${day(invite.accepted_at)}${joinedAs}`;
+        }
+        if (invite.status === 'revoked') return `${role}Revoked ${day(invite.revoked_at)}, not accepted`;
+        if (invite.status === 'expired') return `${role}Expired ${day(invite.expires_at)}, not accepted`;
+        return `${role}Not accepted yet, expires ${day(invite.expires_at)}`;
+      }
+
+      async function loadInvitations() {
+        const list = document.getElementById('invites-list');
+        try {
+          const res = await fetch(`${API_BASE}/me/accounts/${currentAccountId}/invitations`);
+          if (!res.ok) throw new Error('Failed to load invitations');
+          const invites = await res.json();
+          // The server decides the limit and sends it with the list (one invitation per open spot on
+          // the account); this only says so before the button is pressed.
+          const open = invites.filter((invite) => invite.status === 'pending').length;
+          const limit = Number(res.headers.get('X-Invitation-Limit'));
+          const spots = Number(res.headers.get('X-Invitation-Open-Spots'));
+          const limitNote = document.getElementById('invite-limit');
+          const known = res.headers.has('X-Invitation-Limit') && Number.isFinite(limit) && Number.isFinite(spots);
+          const atLimit = known && open >= limit;
+          document.getElementById('create-invite-btn').disabled = atLimit;
+          limitNote.hidden = !known;
+          const next = 'Revoke one, or wait for one to be accepted or to expire.';
+          if (!known) limitNote.textContent = '';
+          else if (spots === 0) limitNote.textContent = 'This account is full. Remove a member or change the plan before inviting someone.';
+          else if (!atLimit) limitNote.textContent = `${open} open. You can create ${limit - open} more.`;
+          else if (limit < spots) limitNote.textContent = `${open} invitations are open, the most an account can have at one time. ${next}`;
+          else limitNote.textContent = `Every open spot on this account has an invitation (${open} open). ${next}`;
+          list.replaceChildren();
+          if (invites.length === 0) {
+            const empty = document.createElement('li');
+            empty.textContent = 'No invitations yet.';
+            empty.style.color = 'var(--text-faint)';
+            list.append(empty);
+            return;
+          }
+          for (const invite of invites) {
+            const item = document.createElement('li');
+            item.className = 'member-item';
+            item.dataset.status = invite.status;
+            const details = document.createElement('div');
+            // Name, email and status stacked: one row would squeeze the name out on a narrow screen.
+            details.style.cssText = 'flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 0.15rem';
+            item.style.gap = '0.75rem';
+            const nameLine = document.createElement('div');
+            nameLine.style.cssText = 'font-weight: 600; overflow-wrap: anywhere';
+            const who = document.createElement('span');
+            who.textContent = invite.name || 'Unnamed invitation';
+            nameLine.append(who);
+            if (invite.role === 1) {
+              const badge = document.createElement('span');
+              badge.className = 'admin-badge';
+              badge.textContent = 'admin';
+              nameLine.append(badge);
+            }
+            details.append(nameLine);
+            if (invite.email) {
+              const email = document.createElement('div');
+              email.style.cssText = 'font-size: 0.85rem; color: var(--text-secondary); overflow-wrap: anywhere';
+              email.textContent = invite.email;
+              details.append(email);
+            }
+            const status = document.createElement('div');
+            status.style.cssText = `font-size: 0.85rem; overflow-wrap: anywhere; color: ${invite.status === 'accepted' ? 'var(--text)' : 'var(--text-faint)'}`;
+            status.textContent = invitationStatusText(invite);
+            details.append(status);
+
+            item.append(details);
+            // The list is a log: nothing is removed from it. A pending invitation can be revoked.
+            if (invite.status === 'pending') {
+              const revoke = document.createElement('button');
+              revoke.type = 'button';
+              revoke.className = 'remove-btn';
+              revoke.textContent = 'Revoke';
+              revoke.style.flexShrink = '0';
+              revoke.title = 'Stop this link from working';
+              revoke.onclick = async () => {
+                const res = await fetch(`${API_BASE}/me/accounts/${currentAccountId}/invitations/${encodeURIComponent(invite.id)}`, {
+                  method: 'DELETE',
+                });
+                if (res.ok) {
+                  // Its link no longer works: don't leave it on show to be copied and sent.
+                  if (invite.id === shownInviteId) {
+                    shownInviteId = null;
+                    document.getElementById('new-invite-url').value = '';
+                    document.getElementById('new-invite').hidden = true;
+                  }
+                  showToast('Invitation revoked');
+                } else {
+                  showToast('Failed to revoke invitation');
+                }
+                loadInvitations();
+              };
+              item.append(revoke);
+            }
+            list.append(item);
+          }
+        } catch (e) {
+          list.textContent = e.message;
         }
       }
 

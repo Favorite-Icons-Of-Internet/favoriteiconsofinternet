@@ -789,16 +789,56 @@ const PROVIDER_NAMES = { google: 'Google', twitch: 'Twitch', patreon: 'Patreon',
 // control shows: no email, accounts or roles.
 const CACHE_PREFIX = 'startupapi:power-strip:v1:';
 
-// The compact variant builds its markup from strings, so everything that comes
-// from a user (names, emails, account names) is escaped.
-const escapeHtml = (value) =>
-  String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+/** A primary-button click with no modifier keys: one we may handle in place of following the link. */
+const isPlainClick = (e) => e.button === 0 && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey;
+
+// Both variants build their markup with the safeHtml`` tag below, which escapes everything
+// interpolated into it (names, emails, account names, pictures), so a forgotten escape cannot happen.
+// HTML-escape a value for element text and quoted attribute values. Not for URLs, inline JavaScript
+// or CSS. Keep identical to test/helpers/escapeHtml.canonical.js (test/escape_html.spec.ts checks).
+function escapeHtml(value) {
+  return String(value ?? '').replace(/[&<>"'`]/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
+// The auto-escaping template tag: safeHtml`<b title="${x}">${y}</b>` escapes x and y, unless a value is
+// itself the result of safeHtml`` or rawHtml() (then it is inserted as is). Arrays are rendered item by
+// item; null, undefined and false render as nothing. rawHtml() is only for constant markup.
+// Keep identical to test/helpers/escapeHtml.canonical.js (test/escape_html.spec.ts checks).
+class SafeMarkup {
+  constructor(markup) {
+    this.markup = String(markup);
+  }
+  toString() {
+    return this.markup;
+  }
+}
+
+function rawHtml(markup) {
+  return new SafeMarkup(markup);
+}
+
+function safeHtml(strings, ...values) {
+  const render = (value) => {
+    if (value instanceof SafeMarkup) return value.markup;
+    if (Array.isArray(value)) return value.map(render).join('');
+    if (value === null || value === undefined || value === false) return '';
+    return escapeHtml(value);
+  };
+  return new SafeMarkup(strings.reduce((out, part, i) => out + render(values[i - 1]) + part));
+}
 
 class PowerStrip extends HTMLElement {
   constructor() {
     super();
     this.attachShadow({ mode: 'open' });
     this.basePath = this.detectBasePath();
+    // Login buttons start the login with a POST on a plain click; their link is the fallback (see startLogin()).
+    this.shadowRoot.addEventListener('click', (e) => {
+      const link = e.target.closest ? e.target.closest('a[data-login]') : null;
+      if (!link || !isPlainClick(e) || link.dataset.login === 'atproto') return;
+      e.preventDefault();
+      this.startLogin(link.dataset.login);
+    });
     this.user = null;
     this.accounts = [];
     // Theme watchers, wired up once on connect and torn down on disconnect.
@@ -1084,6 +1124,8 @@ class PowerStrip extends HTMLElement {
     this.accounts = [];
     this._state = 'signed-out';
     this._source = 'server';
+    // The server says nobody is signed in: forget the remembered name and picture, in either variant.
+    this._writeCache({ state: 'signed-out' });
     return 'signed-out';
   }
 
@@ -1151,6 +1193,9 @@ class PowerStrip extends HTMLElement {
     if (hint === 'signed-in' || hint === 'signed-out') {
       this._state = hint;
       this._source = 'hint';
+      // The server already says nobody is signed in (a logout through the server's own page, an
+      // expired session): drop the remembered profile now, not when the next request answers.
+      if (hint === 'signed-out' && cached && cached.state === 'signed-in') this._writeCache({ state: 'signed-out' });
     } else if (cached) {
       this._state = cached.state;
       this._source = 'cache';
@@ -1227,12 +1272,49 @@ class PowerStrip extends HTMLElement {
       .filter(Boolean);
   }
 
+  /**
+   * Start a login with a POST: the server starts a login (or a link) only from a POST sent by one of its
+   * own pages, so another site can't start one in a visitor's browser. The link it replaces is the
+   * fallback: a GET shows the login page (or atproto's handle form, which posts itself).
+   */
+  startLogin(provider) {
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = `${this.basePath}/auth/${encodeURIComponent(provider)}`;
+    form.hidden = true;
+    const returnUrl = document.createElement('input');
+    returnUrl.type = 'hidden';
+    returnUrl.name = 'return_url';
+    returnUrl.value = window.location.href;
+    form.appendChild(returnUrl);
+    document.body.appendChild(form);
+    form.submit();
+  }
+
   _loginHref(provider) {
     return `${this.basePath}/auth/${provider}?return_url=${encodeURIComponent(window.location.href)}`;
   }
 
   _logoutHref() {
     return `${this.basePath}/logout?return_url=${encodeURIComponent(window.location.href)}`;
+  }
+
+  /**
+   * Log out with a POST: the server only logs out on POST, so other sites can't log users out by
+   * loading the URL. The logout controls stay real links to `/logout`, so a modified click (new tab) or
+   * a page without JavaScript gets the server's confirmation page instead. Submitting a form, rather
+   * than fetch(), lets the browser follow the server's redirect back to this page.
+   */
+  logout() {
+    // Whoever uses this browser next must not be shown the name and picture of the person who just
+    // logged out. Every logout the strip starts goes through here, in either variant.
+    this._writeCache({ state: 'signed-out' });
+    const form = document.createElement('form');
+    form.method = 'POST';
+    form.action = this._logoutHref();
+    form.hidden = true;
+    document.body.appendChild(form);
+    form.submit();
   }
 
   _initials(name) {
@@ -1288,7 +1370,7 @@ class PowerStrip extends HTMLElement {
       const avatarSig = (v) => JSON.stringify([v.name, v.picture, v.provider, v.isImpersonated, v.providers.length > 1]);
       if (avatarSig(previous) !== avatarSig(view)) this._applyAvatarButton(button, view);
       const hadFocus = menu.contains(this.shadowRoot.activeElement);
-      menu.innerHTML = this._menuHtml(view);
+      menu.innerHTML = safeHtml`${this._menuHtml(view)}`;
       if (hadFocus) this._focusMenuItem(menu, 0);
       return;
     }
@@ -1299,7 +1381,7 @@ class PowerStrip extends HTMLElement {
     }
     const loginDialog =
       view.state !== 'signed-in' && view.providers.length > 1
-        ? `<dialog id="login-dialog">
+        ? safeHtml`<dialog id="login-dialog">
             <div class="dialog-content">
               <div class="dialog-header">
                 <h2 class="dialog-title">Log in</h2>
@@ -1309,104 +1391,100 @@ class PowerStrip extends HTMLElement {
             </div>
           </dialog>`
         : '';
-    this.shadowRoot.innerHTML = `
-      <style>${THEME_CSS}${COMPACT_CSS}${DIALOG_CSS}</style>
-      <div class="compact" part="root" data-state="${escapeHtml(view.state)}">${body}</div>
+    this.shadowRoot.innerHTML = safeHtml`
+      <style>${rawHtml(THEME_CSS)}${rawHtml(COMPACT_CSS)}${rawHtml(DIALOG_CSS)}</style>
+      <div class="compact" part="root" data-state="${view.state}">${body}</div>
       ${loginDialog}
     `;
     this._wireMenu();
   }
 
   _loginHtml(view) {
-    const content =
-      `<span class="login-icon" part="login-icon" aria-hidden="true">${PERSON_ICON}</span>` +
-      '<span class="login-label" part="login-label">Log in</span>';
+    const content = safeHtml`<span class="login-icon" part="login-icon" aria-hidden="true">${rawHtml(PERSON_ICON)}</span><span class="login-label" part="login-label">Log in</span>`;
     if (view.providers.length === 1) {
       const provider = view.providers[0];
       const title = `Log in with ${PROVIDER_NAMES[provider] || provider}`;
-      return `<a class="login" part="login" data-action="login" aria-label="Log in" title="${escapeHtml(title)}"
-        href="${escapeHtml(this._loginHref(provider))}">${content}</a>`;
+      return safeHtml`<a class="login" part="login" data-action="login" data-login="${provider}" aria-label="Log in" title="${title}"
+        href="${this._loginHref(provider)}">${content}</a>`;
     }
-    return `<button type="button" class="login" part="login" data-action="open-login" aria-haspopup="dialog"
+    return safeHtml`<button type="button" class="login" part="login" data-action="open-login" aria-haspopup="dialog"
       aria-label="Log in" title="Log in">${content}</button>`;
   }
 
   _avatarHtml(view, size = '') {
     const initials = this._initials(view.name);
-    const inner = initials ? `<span class="initials">${escapeHtml(initials)}</span>` : PERSON_ICON;
-    const image = view.picture ? `<img part="avatar-image" src="${escapeHtml(view.picture)}" alt="" decoding="async">` : '';
-    return `<span class="avatar ${size}" part="avatar" data-kind="${initials ? 'initials' : 'glyph'}">${inner}${image}</span>`;
+    const inner = initials ? safeHtml`<span class="initials">${initials}</span>` : rawHtml(PERSON_ICON);
+    const image = view.picture ? safeHtml`<img part="avatar-image" src="${view.picture}" alt="" decoding="async">` : '';
+    return safeHtml`<span class="avatar ${size}" part="avatar" data-kind="${initials ? 'initials' : 'glyph'}">${inner}${image}</span>`;
   }
 
   _avatarButtonContent(view) {
     const badge =
       view.providers.length > 1 && view.provider
-        ? `<span class="badge provider-badge ${escapeHtml(view.provider)}" part="badge">${this.getProviderIcon(view.provider)}</span>`
+        ? safeHtml`<span class="badge provider-badge ${view.provider}" part="badge">${this.getProviderIcon(view.provider)}</span>`
         : '';
-    return this._avatarHtml(view) + badge;
+    return safeHtml`${this._avatarHtml(view)}${badge}`;
   }
 
   _applyAvatarButton(button, view) {
-    button.innerHTML = this._avatarButtonContent(view);
+    button.innerHTML = safeHtml`${this._avatarButtonContent(view)}`;
     button.setAttribute('aria-label', view.name ? `Account: ${view.name}` : 'Account');
     button.toggleAttribute('data-impersonated', view.isImpersonated);
   }
 
   _accountHtml(view) {
     const label = view.name ? `Account: ${view.name}` : 'Account';
-    return `<button type="button" id="account-button" class="avatar-btn" part="avatar-button"
-        aria-haspopup="menu" aria-expanded="false" aria-label="${escapeHtml(label)}" title="${escapeHtml(view.name || 'Account')}"
-        popovertarget="account-menu"${view.isImpersonated ? ' data-impersonated' : ''}>${this._avatarButtonContent(view)}</button>
+    return safeHtml`<button type="button" id="account-button" class="avatar-btn" part="avatar-button"
+        aria-haspopup="menu" aria-expanded="false" aria-label="${label}" title="${view.name || 'Account'}"
+        popovertarget="account-menu"${view.isImpersonated ? safeHtml` data-impersonated` : ''}>${this._avatarButtonContent(view)}</button>
       <div id="account-menu" class="menu" part="menu" popover="auto" role="menu" aria-label="Account">${this._menuHtml(view)}</div>`;
   }
 
   _menuHtml(view) {
     const base = this.basePath;
     const item = (attrs, text, extraClass = '') =>
-      `<a role="menuitem" class="menu-item ${extraClass}" part="menu-item" ${attrs}>${escapeHtml(text)}</a>`;
+      safeHtml`<a role="menuitem" class="menu-item ${extraClass}" part="menu-item" ${attrs}>${text}</a>`;
     const parts = [
-      `<div class="menu-header" part="menu-header" role="presentation">
+      safeHtml`<div class="menu-header" part="menu-header" role="presentation">
         ${this._avatarHtml(view, 'large')}
         <div class="menu-who">
-          <div class="menu-name">${escapeHtml(view.name || 'Signed in')}</div>
-          ${view.email ? `<div class="menu-email">${escapeHtml(view.email)}</div>` : ''}
+          <div class="menu-name">${view.name || 'Signed in'}</div>
+          ${view.email ? safeHtml`<div class="menu-email">${view.email}</div>` : ''}
         </div>
       </div>`,
     ];
     if (view.pending) {
-      parts.push('<div class="menu-pending" part="menu-pending" role="presentation">Loading account…</div>');
+      parts.push(safeHtml`<div class="menu-pending" part="menu-pending" role="presentation">Loading account…</div>`);
     } else {
       if (view.accounts.length > 1) {
-        const accounts = view.accounts
-          .map(
-            (a) => `<button type="button" role="menuitemradio" aria-checked="${a.current}" class="menu-item account-item"
-              part="menu-item account-item" data-action="switch" data-id="${escapeHtml(a.id)}">${escapeHtml(a.name)}</button>`,
-          )
-          .join('');
+        const accounts = view.accounts.map(
+          (a) => safeHtml`<button type="button" role="menuitemradio" aria-checked="${String(a.current)}" class="menu-item account-item"
+              part="menu-item account-item" data-action="switch" data-id="${a.id}">${a.name}</button>`,
+        );
         parts.push(
-          `<div role="group" aria-label="Switch account"><div class="menu-group-label" aria-hidden="true">Switch account</div>${accounts}</div>`,
-          '<hr class="separator" role="separator">',
+          safeHtml`<div role="group" aria-label="Switch account"><div class="menu-group-label" aria-hidden="true">Switch account</div>${accounts}</div>`,
+          safeHtml`<hr class="separator" role="separator">`,
         );
       }
       const current = view.accounts.find((a) => a.current) || view.accounts[0];
       if ((current && current.role === 1) || view.isAdmin) {
-        parts.push(item(`href="${base}/accounts.html"`, 'Account settings'));
+        parts.push(item(safeHtml`href="${base}/accounts"`, 'Account settings'));
       }
-      parts.push(item(`href="${base}/profile.html"`, 'Profile'));
+      parts.push(item(safeHtml`href="${base}/profile"`, 'Profile'));
       if (view.isAdmin) {
-        parts.push(item(`href="${base}/admin/" target="startup-api-admin"`, 'Admin', 'danger'));
+        parts.push(item(safeHtml`href="${base}/admin/" target="startup-api-admin"`, 'Admin', 'danger'));
       }
       if (view.isImpersonated) {
         parts.push(
-          '<button type="button" role="menuitem" class="menu-item warning" part="menu-item" data-action="stop-impersonation">Stop impersonating</button>',
+          safeHtml`<button type="button" role="menuitem" class="menu-item warning" part="menu-item" data-action="stop-impersonation">Stop impersonating</button>`,
         );
       }
     }
     parts.push(
-      '<hr class="separator" role="separator">',
-      item(`data-action="logout" href="${escapeHtml(this._logoutHref())}"`, 'Log out'),
+      safeHtml`<hr class="separator" role="separator">`,
+      item(safeHtml`data-action="logout" href="${this._logoutHref()}"`, 'Log out'),
     );
-    return parts.join('');
+    return safeHtml`${parts}`;
   }
 
   _menuOpen(menu) {
@@ -1531,13 +1609,17 @@ class PowerStrip extends HTMLElement {
         break;
       case 'open-login':
         if (dialog) {
-          dialog.querySelector('.auth-buttons').innerHTML = this.authButtonsHtml(this._providers());
+          dialog.querySelector('.auth-buttons').innerHTML = safeHtml`${this.authButtonsHtml(this._providers())}`;
           dialog.showModal();
         }
         break;
       case 'logout':
         el.href = this._logoutHref();
-        this._writeCache({ state: 'signed-out' });
+        if (isPlainClick(e)) {
+          e.preventDefault();
+          this._writeCache({ state: 'signed-out' });
+          this.logout();
+        }
         break;
       case 'switch':
         if (el.getAttribute('aria-checked') !== 'true') this.switchAccount(el.dataset.id);
@@ -1579,7 +1661,7 @@ class PowerStrip extends HTMLElement {
 
   getProviderIcon(provider) {
     if (provider === 'google') {
-      return `<svg viewBox="0 0 24 24">
+      return safeHtml`<svg viewBox="0 0 24 24">
                 <circle cx="12" cy="12" r="11" fill="white" stroke="#dadce0" stroke-width="0.5"/>
                 <path d="M17.64 12.2c0-.41-.03-.81-.1-1.21H12v2.3h3.16c-.14.73-.57 1.35-1.19 1.79v1.48h1.92c1.12-1.03 1.75-2.55 1.75-4.36z" fill="#4285F4"/>
                 <path d="M12 18c1.62 0 2.98-.54 3.97-1.46l-1.92-1.48c-.54.37-1.23.59-2.05.59-1.57 0-2.91-1.06-3.39-2.48H6.65v1.53C7.64 16.69 9.68 18 12 18z" fill="#34A853"/>
@@ -1587,11 +1669,11 @@ class PowerStrip extends HTMLElement {
                 <path d="M12 8.35c.88 0 1.67.3 2.3.91l1.73-1.73C14.98 6.51 13.62 6 12 6c-2.32 0-4.36 1.31-5.35 3.3L8.61 10.83c.48-1.42 1.82-2.48 3.39-2.48z" fill="#EA4335"/>
               </svg>`;
     } else if (provider === 'twitch') {
-      return `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#9146FF" stroke="white" stroke-width="1"/><path d="M7 6H6v10h2v3l3-3h3l4-4V6H7zm9 6l-2 2h-3l-2 2v-2H8V7h8v5z" fill="white"/><path d="M14 8.5h1.5v2H14V8.5zm-3 0h1.5v2H11v-2z" fill="white"/></svg>`;
+      return safeHtml`<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#9146FF" stroke="white" stroke-width="1"/><path d="M7 6H6v10h2v3l3-3h3l4-4V6H7zm9 6l-2 2h-3l-2 2v-2H8V7h8v5z" fill="white"/><path d="M14 8.5h1.5v2H14V8.5zm-3 0h1.5v2H11v-2z" fill="white"/></svg>`;
     } else if (provider === 'patreon') {
-      return `<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#FF424D" stroke="white" stroke-width="1"/><circle cx="14" cy="11" r="3.5" fill="white"/><rect x="6.5" y="6.5" width="2" height="11" fill="white"/></svg>`;
+      return safeHtml`<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="11" fill="#FF424D" stroke="white" stroke-width="1"/><circle cx="14" cy="11" r="3.5" fill="white"/><rect x="6.5" y="6.5" width="2" height="11" fill="white"/></svg>`;
     } else if (provider === 'atproto') {
-      return `<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#4a8ad4"/><g transform="translate(3.2 3.2) scale(0.8)"><path fill-rule="evenodd" clip-rule="evenodd" d="${ATMOSPHERE_MARK_PATH}" fill="white"/></g></svg>`;
+      return safeHtml`<svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="16" fill="#4a8ad4"/><g transform="translate(3.2 3.2) scale(0.8)"><path fill-rule="evenodd" clip-rule="evenodd" d="${ATMOSPHERE_MARK_PATH}" fill="white"/></g></svg>`;
     }
     return '';
   }
@@ -1604,10 +1686,10 @@ class PowerStrip extends HTMLElement {
     const patreonLink = `${this.basePath}/auth/patreon?return_url=${returnUrl}`;
     const atprotoLink = `${this.basePath}/auth/atproto?return_url=${returnUrl}`;
 
-    let authButtons = '';
+    const authButtons = [];
     if (providers.includes('google')) {
-      authButtons += `
-                <a href="${googleLink}" class="auth-btn google">
+      authButtons.push(safeHtml`
+                <a href="${googleLink}" class="auth-btn google" data-login="google">
                     <svg viewBox="0 0 24 24">
                       <path d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92c-.26 1.37-1.04 2.53-2.21 3.31v2.77h3.57c2.08-1.92 3.28-4.74 3.28-8.09z" fill="#4285F4"/>
                       <path d="M12 23c2.97 0 5.46-.98 7.28-2.66l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.18v2.84C3.99 20.53 7.7 23 12 23z" fill="#34A853"/>
@@ -1615,37 +1697,37 @@ class PowerStrip extends HTMLElement {
                       <path d="M12 5.38c1.62 0 3.06.56 4.21 1.66l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.07l3.66 2.84c.87-2.6 3.3-4.53 6.16-4.53z" fill="#EA4335"/>
                     </svg>
                     Continue with Google
-                </a>`;
+                </a>`);
     }
     if (providers.includes('twitch')) {
-      authButtons += `
-                <a href="${twitchLink}" class="auth-btn twitch">
+      authButtons.push(safeHtml`
+                <a href="${twitchLink}" class="auth-btn twitch" data-login="twitch">
                     <svg viewBox="0 0 24 24">
                       <path d="M11.571 4.714h1.715v5.143H11.57zm4.715 0H18v5.143h-1.714zM6 0L1.714 4.286v15.428h5.143V24l4.286-4.286h3.428L22.286 12V0zm14.571 11.143l-3.428 3.428h-3.429l-3 3v-3H6.857V1.714h13.714z" fill="currentColor"/>
                     </svg>
                     Continue with Twitch
-                </a>`;
+                </a>`);
     }
     if (providers.includes('patreon')) {
-      authButtons += `
-                <a href="${patreonLink}" class="auth-btn patreon">
+      authButtons.push(safeHtml`
+                <a href="${patreonLink}" class="auth-btn patreon" data-login="patreon">
                     <svg viewBox="0 0 24 24">
                       <path d="M14.82 2.41c3.96 0 7.18 3.24 7.18 7.21 0 3.96-3.22 7.18-7.18 7.18-3.97 0-7.21-3.22-7.21-7.18 0-3.97 3.24-7.21 7.21-7.21M2 21.6h3.5V2.41H2V21.6z" fill="currentColor"/>
                     </svg>
                     Continue with Patreon
-                </a>`;
+                </a>`);
     }
     if (providers.includes('atproto')) {
-      authButtons += `
-                <a href="${atprotoLink}" class="auth-btn atproto">
+      authButtons.push(safeHtml`
+                <a href="${atprotoLink}" class="auth-btn atproto" data-login="atproto">
                     <svg viewBox="0 0 32 32">
                       <path fill-rule="evenodd" clip-rule="evenodd" d="${ATMOSPHERE_MARK_PATH}" fill="currentColor"/>
                     </svg>
                     Login with your Atmosphere account
-                </a>`;
+                </a>`);
     }
 
-    return authButtons;
+    return safeHtml`${authButtons}`;
   }
 
   render() {
@@ -1670,7 +1752,7 @@ class PowerStrip extends HTMLElement {
         let accountContainer = '';
 
         if (this.accounts.length > 1) {
-          switchButton = `
+          switchButton = safeHtml`
             <button class="trigger switch-btn" id="switch-account-trigger" title="Switch Account">
               <svg viewBox="0 0 24 24" style="width: 0.8rem; height: 0.8rem; fill: currentColor; display: block;">
                 <path d="M7 10l5 5 5-5z"/>
@@ -1679,14 +1761,14 @@ class PowerStrip extends HTMLElement {
 
           const accountSettingsLink =
             currentAccount && (currentAccount.role === 1 || this.user.is_admin)
-              ? `<a href="${this.basePath}/accounts.html" class="trigger settings-btn" title="Account Settings">
+              ? safeHtml`<a href="${this.basePath}/accounts" class="trigger settings-btn" title="Account Settings">
                  <svg viewBox="0 0 24 24" style="width: 0.8rem; height: 0.8rem; fill: currentColor; display: block;">
                    <path d="M19.14,12.94c0.04-0.3,0.06-0.61,0.06-0.94c0-0.32-0.02-0.64-0.07-0.94l2.03-1.58c0.18-0.14,0.23-0.41,0.12-0.61 l-1.92-3.32c-0.12-0.22-0.37-0.29-0.59-0.22l-2.39,0.96c-0.5-0.38-1.03-0.7-1.62-0.94L14.4,2.81c-0.04-0.24-0.24-0.41-0.48-0.41 h-3.84c-0.24,0-0.43,0.17-0.47,0.41L9.25,5.35C8.66,5.59,8.12,5.92,7.63,6.29L5.24,5.33c-0.22-0.08-0.47,0-0.59,0.22L2.74,8.87 C2.62,9.08,2.66,9.34,2.86,9.48l2.03,1.58C4.84,11.36,4.81,11.69,4.81,12s0.02,0.64,0.07,0.94l-2.03,1.58 c-0.18,0.14-0.23,0.41-0.12,0.61l1.92,3.32c0.12,0.22,0.37,0.29,0.59,0.22l2.39-0.96c0.5,0.38,1.03,0.7,1.62,0.94l0.36,2.54 c0.05,0.24,0.24,0.41,0.48,0.41h3.84c0.24,0,0.44-0.17,0.47-0.41l0.36-2.54c0.59-0.24,1.13-0.56,1.62-0.94l2.39,0.96 c0.22,0.08,0.47,0,0.59-0.22l1.92-3.32c0.12-0.22,0.07-0.47-0.12-0.61L19.14,12.94z M12,15.5c-1.93,0-3.5-1.57-3.5-3.5 s1.57-3.5,3.5-3.5s3.5,1.57,3.5,3.5S13.93,15.5,12,15.5z"/>
                  </svg>
                </a>`
               : '';
 
-          accountContainer = `
+          accountContainer = safeHtml`
             <div class="account-container">
                 <span class="account-label">${accountName}</span>
                 ${switchButton}
@@ -1694,18 +1776,16 @@ class PowerStrip extends HTMLElement {
             </div>
           `;
 
-          const accountList = this.accounts
-            .map(
-              (acc) => `
+          const accountList = this.accounts.map(
+            (acc) => safeHtml`
                 <button class="account-item ${acc.is_current ? 'active' : ''}" data-id="${acc.account_id}">
                     <span class="account-name">${acc.name}</span>
-                    ${acc.is_current ? '<span class="current-badge">Current</span>' : ''}
+                    ${acc.is_current ? safeHtml`<span class="current-badge">Current</span>` : ''}
                 </button>
             `,
-            )
-            .join('');
+          );
 
-          accountSwitcher = `
+          accountSwitcher = safeHtml`
               <dialog id="account-dialog">
                 <div class="dialog-content">
                     <div class="dialog-header">
@@ -1721,22 +1801,22 @@ class PowerStrip extends HTMLElement {
         }
 
         const adminLink = this.user.is_admin
-          ? `<a href="${this.basePath}/admin/" class="trigger admin-btn" title="Admin Panel" target="startup-api-admin">Admin</a>`
+          ? safeHtml`<a href="${this.basePath}/admin/" class="trigger admin-btn" title="Admin Panel" target="startup-api-admin">Admin</a>`
           : '';
 
         const impersonationLink = this.user.is_impersonated
-          ? `<button class="trigger stop-impersonation-btn" id="stop-impersonation-trigger" title="Stop Impersonation">Stop Impersonation</button>`
+          ? safeHtml`<button class="trigger stop-impersonation-btn" id="stop-impersonation-trigger" title="Stop Impersonation">Stop Impersonation</button>`
           : '';
 
         const avatarContent = this.user.profile.picture
-          ? `<img src="${this.user.profile.picture}" alt="${this.user.profile.name}" title="${this.user.profile.name}" class="avatar" width="16" height="16" />`
-          : `<div class="avatar placeholder">
+          ? safeHtml`<img src="${this.user.profile.picture}" alt="${this.user.profile.name}" title="${this.user.profile.name}" class="avatar" width="16" height="16" />`
+          : safeHtml`<div class="avatar placeholder">
               <svg viewBox="0 0 24 24" style="width: 12px; height: 12px;">
                 <path d="M12 12c2.21 0 4-1.79 4-4s-1.79-4-4-4-4 1.79-4 4 1.79 4 4 4zm0 2c-2.67 0-8 1.34-8 4v2h16v-2c0-2.66-5.33-4-8-4z"/>
               </svg>
             </div>`;
 
-        content = `
+        content = safeHtml`
             <div class="user-profile">
               ${adminLink}
               ${impersonationLink}
@@ -1748,13 +1828,13 @@ class PowerStrip extends HTMLElement {
                   </div>
               </div>
               <div class="user-info">
-                  <a href="${this.basePath}/profile.html" class="user-name" title="Edit Profile">${this.user.profile.name}</a>
+                  <a href="${this.basePath}/profile" class="user-name" title="Edit Profile">${this.user.profile.name}</a>
               </div>
               <a href="${logoutLink}" class="trigger logout-btn" title="Logout">Logout</a>
             </div>
           `;
       } else {
-        content = `
+        content = safeHtml`
             <a class="trigger" id="login-trigger" title="Login" role="button" href="javascript:void(0)">
               Login
             </a>
@@ -1762,9 +1842,9 @@ class PowerStrip extends HTMLElement {
       }
     }
 
-    this.shadowRoot.innerHTML = `
+    this.shadowRoot.innerHTML = safeHtml`
       <style>
-${THEME_CSS}${FULL_CSS}${DIALOG_CSS}${ACCOUNT_DIALOG_CSS}      </style>
+${rawHtml(THEME_CSS)}${rawHtml(FULL_CSS)}${rawHtml(DIALOG_CSS)}${rawHtml(ACCOUNT_DIALOG_CSS)}      </style>
 
       <div class="container">
         ${content}
@@ -1792,11 +1872,12 @@ ${THEME_CSS}${FULL_CSS}${DIALOG_CSS}${ACCOUNT_DIALOG_CSS}      </style>
       const res = await fetch(`${this.basePath}/api/stop-impersonation`, {
         method: 'POST',
       });
-      if (res.ok) {
-        window.location.reload();
-      } else {
+      if (!res.ok) {
         console.error('Failed to stop impersonation');
       }
+      // Reload either way: when the server refuses (the admin session is gone or the impersonation
+      // expired) it has already cleared the cookies, so the page must catch up with the new state.
+      window.location.reload();
     } catch (e) {
       console.error('Error stopping impersonation', e);
     }
@@ -1827,6 +1908,16 @@ ${THEME_CSS}${FULL_CSS}${DIALOG_CSS}${ACCOUNT_DIALOG_CSS}      </style>
         if (!isInDialog) {
           loginDialog.close();
         }
+      });
+    }
+
+    // Logout: POST on a plain click; the link itself is the fallback (see logout()).
+    const logoutTrigger = this.shadowRoot.querySelector('.logout-btn');
+    if (logoutTrigger) {
+      logoutTrigger.addEventListener('click', (e) => {
+        if (!isPlainClick(e)) return;
+        e.preventDefault();
+        this.logout();
       });
     }
 

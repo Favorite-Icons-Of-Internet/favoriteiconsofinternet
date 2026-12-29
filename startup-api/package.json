@@ -12,7 +12,7 @@
     "update-startup-api": "npm install @startup-api/cloudflare@latest"
   },
   "dependencies": {
-    "@startup-api/cloudflare": "0.13.0"
+    "@startup-api/cloudflare": "0.14.2"
   },
   "devDependencies": {
     "wrangler": "^4.176.0"
