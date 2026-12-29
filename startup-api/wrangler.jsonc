@@ -10,7 +10,12 @@
   "compatibility_flags": ["global_fetch_strictly_public"],
   // The site's one name (www redirects to it). Removing this puts nothing in its place:
   // give the name back to the app Worker first.
-  "routes": [{ "pattern": "favoriteiconsofinternet.com", "custom_domain": true }],
+  // previews_enabled gives each preview (below) the address
+  // https://<preview name>.favoriteiconsofinternet.com; Cloudflare adds the wildcard DNS record
+  // and certificate for it.
+  "routes": [
+    { "pattern": "favoriteiconsofinternet.com", "custom_domain": true, "previews_enabled": true }
+  ],
   "assets": {
     // Framework assets are synced here from the package on install (see scripts/sync-assets.mjs).
     "directory": "./public",
@@ -45,6 +50,34 @@
     { "tag": "v2", "new_sqlite_classes": ["AccountDO"] },
     { "tag": "v3", "new_sqlite_classes": ["SystemDO"] },
     { "tag": "v4", "new_sqlite_classes": ["CredentialDO"] }
-  ]
+  ],
+  // Worker Previews (`npx wrangler preview`, run for every branch). Top-level bindings are not
+  // inherited, so the ones the Worker reads are repeated here. Each preview has its own Durable
+  // Objects, so its own empty set of users, and all previews share one image bucket that is not
+  // production's. There is no ORIGIN binding: a preview fetches the app's preview of the same
+  // branch (src/index.ts). Preview secrets, set once with
+  // `npx wrangler preview base-config secret put <NAME>`: SESSION_SECRET, and ORIGIN_SECRET
+  // (the same value as on the app's previews, and not production's).
+  "previews": {
+    "vars": {
+      // Where the app's previews are: <preview name> + this. Tells src/index.ts to send
+      // requests there.
+      "APP_PREVIEWS": "-favoriteiconsofinternet.sergeychernyshev.workers.dev",
+      // Each preview has its own users. To be an admin in one, log in there and set its
+      // ADMIN_IDS to your id (shown at /users/api/me).
+      "ADMIN_IDS": ""
+    },
+    "r2_buckets": [
+      { "binding": "IMAGE_STORAGE", "bucket_name": "favoriteiconsofinternet-com-images-preview" }
+    ],
+    "durable_objects": {
+      "bindings": [
+        { "name": "USER", "class_name": "UserDO" },
+        { "name": "ACCOUNT", "class_name": "AccountDO" },
+        { "name": "SYSTEM", "class_name": "SystemDO" },
+        { "name": "CREDENTIAL", "class_name": "CredentialDO" }
+      ]
+    }
+  }
   // Secrets: SESSION_SECRET, ORIGIN_SECRET (same value as on favoriteiconsofinternet)
 }
