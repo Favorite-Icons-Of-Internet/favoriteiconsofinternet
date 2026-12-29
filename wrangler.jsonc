@@ -53,9 +53,11 @@
     "ADMIN_IDS": "2d3569b919de97221fb4ef52c7fb21b203753f25acfcfbd535dbf7e2b59a9206"
   },
   // Worker Previews (`npx wrangler preview`, run for every branch). Top-level bindings are not
-  // inherited, so the ones the Worker reads are repeated here. Each preview has its own empty
-  // catalog, and all previews share one bucket that is not production's. A preview cannot
-  // crawl: queue consumers and cron triggers do not run in one, so there is no queue here.
+  // inherited, so the ones the Worker reads are repeated here. Previews are for looking at
+  // the site, and cannot crawl: queue consumers and cron triggers do not run in one, so there
+  // is no queue here. To have a map to show, they read production's bucket (the published
+  // page, tiles and details). Nothing in a preview writes to it, and no change may make one
+  // do so. Each preview has its own empty catalog, so search, /stats and /icons have nothing.
   // ORIGIN_SECRET is a preview secret shared with the previews of the StartupAPI Worker
   // (`npx wrangler preview base-config secret put ORIGIN_SECRET` in both directories).
   "previews": {
@@ -68,7 +70,7 @@
       // ADMIN_IDS to your id (shown at /users/api/me).
       "ADMIN_IDS": ""
     },
-    "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "favoriteiconsofinternet-preview" }],
+    "r2_buckets": [{ "binding": "BUCKET", "bucket_name": "favoriteiconsofinternet" }],
     "durable_objects": {
       "bindings": [{ "name": "CATALOG", "class_name": "Catalog" }]
     }
